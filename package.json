@@ -1,0 +1,26 @@
+{
+  "name": "tideforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-dependency TypeScript procedural 3D asset builder: recipes to GLB/glTF/OBJ/STL/PLY, software previews, gremlin diagnostics, MCP server and a single binary.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "bin": {
+    "tideforge": "./bin/tideforge.mjs"
+  },
+  "scripts": {
+    "build": "node src/cli.ts build",
+    "check": "node src/cli.ts check",
+    "test": "node --test tests/*.test.ts",
+    "mcp": "node src/cli.ts mcp",
+    "skill": "node src/cli.ts skill",
+    "binary": "node scripts/build-binary.mjs"
+  }
+}

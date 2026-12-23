@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["22.18", "24", "26"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: node --test tests/*.test.ts
+      - run: node src/cli.ts check recipes/sloop_hull.ts
+      - run: node src/cli.ts build examples/lantern.ts --ascii
+
+  binary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: node scripts/build-binary.mjs
+      - run: ./dist/tideforge check recipes/sloop_hull.ts
+      - run: ./dist/tideforge build examples/lantern.ts --out /tmp/tf-ci --ascii
+      - run: ./dist/tideforge inspect /tmp/tf-ci/lantern.glb
