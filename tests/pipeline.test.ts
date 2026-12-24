@@ -221,6 +221,19 @@ test("render modes, diagnostic sheet and ASCII are deterministic", () => {
   assert.equal(renderAscii(asset, { width: 36 }), ascii);
 });
 
+test("embedded texture PNGs match texturePattern + encodePng (run npm run textures:sync on drift)", async () => {
+  const { TEXTURE_PNG_BASE64 } = await import("../src/texture-data.ts");
+  const { renderTexturePng, TEXTURE_KINDS, TEXTURE_SIZE } = await import("../scripts/sync-textures.mjs");
+  for (const kind of TEXTURE_KINDS) {
+    const actual = Buffer.from(TEXTURE_PNG_BASE64[kind], "base64");
+    const expected = Buffer.from(renderTexturePng(kind));
+    assert.equal(actual.equals(expected), true, `texture ${kind}: src/texture-data.ts drifted — run npm run textures:sync`);
+    assert.equal(actual.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(actual.readUInt32BE(16), TEXTURE_SIZE);
+    assert.equal(actual.readUInt32BE(20), TEXTURE_SIZE);
+  }
+});
+
 test("example recipes and sloop recipe load and pass checks", async () => {
   for (const rel of ["recipes/sloop_hull.ts", "examples/lantern.ts", "examples/garden_bench.ts"]) {
     const file = path.join(ROOT, rel);

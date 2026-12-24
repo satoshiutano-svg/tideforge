@@ -2,7 +2,7 @@
 
 Use Tideforge to build procedural 3D assets from self-contained TypeScript recipes. Do not install anything: the tool is here.
 
-- Binary (no Node needed): `./dist/tideforge` (build with `node scripts/build-binary.mjs` if missing)
+- Binary (no Node needed): `./dist/tideforge` (build with `npm run binary` if missing; ~3 MB QuickJS tiny binary)
 - From source: `node src/cli.ts` (Node >= 22.18)
 - Agent skills (8 focused files): `skills/<name>/SKILL.md`; front door `skills/tideforge/SKILL.md`.
   `./dist/tideforge skill` lists them, `tideforge skill <name>` prints one, `tideforge skill --install` copies all 8 into Claude Code / Codex / OpenCode.

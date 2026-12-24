@@ -54,7 +54,10 @@
     "mcp": "node src/cli.ts mcp",
     "skill": "node src/cli.ts skill",
     "skills:sync": "node scripts/sync-skills.mjs",
-    "binary": "node scripts/build-binary.mjs",
+    "textures:sync": "node scripts/sync-textures.mjs",
+    "binary": "node scripts/build-tiny.mjs",
+    "binary:bun": "node scripts/build-binary.mjs",
+    "parity": "node scripts/parity-tiny.mjs",
     "build:npm": "node scripts/build-npm.mjs",
     "prepack": "node scripts/build-npm.mjs",
     "prepublishOnly": "node --test tests/*.test.ts"

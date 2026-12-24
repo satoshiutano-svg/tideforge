@@ -32,10 +32,21 @@ src/skills-data.ts      GENERATED from skills/*/SKILL.md (byte-identical embedde
 src/templates.ts        starter recipes for `tideforge new` (5 templates)
 src/learn.ts            gated lessons store (add → eval → user approve/revert)
 src/index.ts            public recipe API surface (recipes import from "tideforge")
-scripts/build-binary.mjs   Bun single-executable builder (Phase F replaces with tiny QuickJS)
+native/quickjs/            vendored QuickJS 2025-09-13 (MIT) — JS engine embedded in the tiny binary
+native/host.c              portable C host (POSIX + Win32): fs, sha256, zlib, spawn, stdin pump, event loop
+native/prelude.js          Node API shims + TS recipe stripper embedded before the CLI bundle
+scripts/build-tiny.mjs     tiny binary builder (Bun bundle + QuickJS + C host → dist/tideforge, ≤20 MB gate)
+scripts/build-binary.mjs   legacy Bun single-executable builder (npm run binary:bun, ~105 MB, comparison only)
 scripts/build-npm.mjs      npm package bundler (dist/npm/cli.js + index.js)
 scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
+scripts/sync-textures.mjs  regenerates src/texture-data.ts from texturePattern + encodePng
+scripts/parity-tiny.mjs    Node ↔ tiny parity suite (outputs, commands, preview workers, MCP, gates)
 ```
+
+The tiny binary runs the same `src/cli.ts` bundle: `native/prelude.js` + `cli.cjs` are embedded
+as a C byte array, executed by QuickJS inside `native/host.c`, which provides the `__native`
+bindings behind the prelude's `node:fs`/`path`/`os`/`crypto`/`zlib`/`child_process`/`readline`
+shims. Previews re-execute the binary itself (`process.execPath`) as parallel workers.
 
 ## Source modules
 
@@ -44,6 +55,7 @@ scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 | `src/core.ts` | Math/quats, colour, textures, materials, scene DSL (`defineAsset`, `group`, `part`, `at`, `place`), compiler, view presets, `quatLookAt` |
 | `src/geometry.ts` | `box`, `cylinder`, `cone`, `sphere`, `torus`, `lathe`, `loft`, `tube`, `extrude`, `transformGeometry`, `mergeGeometries`, `flatFaces`, `flatGeometry`, `smoothNormals` |
 | `src/formats.ts` | GLB/glTF writers + cameras + embedded PNG textures, OBJ/MTL, STL, PLY, readers, `bakeParts` |
+| `src/texture-data.ts` | Generated base64 PNGs for the 5 procedural textures (byte-identical, avoids runtime texture generation; made from `texturePattern` + `encodePng`) |
 | `src/diagnose.ts` | Gremlin catalogue (`TF001`–`TF045`), `runChecks`, `diagnoseAsset`, `inspectFile`, `buildReport`, snapshots + `compareSnapshots`, glTF structure validation |
 | `src/render.ts` | Rasterizer, SSAO, mipmapped textures, preview modes, `views.png` tiles/compose, fixed cameras, sheets, labels, PNG encoder, ASCII |
 | `src/font-atlas.ts` | Embedded Lato bitmap glyph atlas (OFL) for preview labels — no runtime fonts |
@@ -118,6 +130,12 @@ installed to `~/.claude/skills/<name>/SKILL.md`, `~/.codex/skills/<name>/SKILL.m
 - `tests/pipeline.test.ts` loader, formats round-trip, compare, gremlins, ASCII/diag, previews.
 - `tests/agent.test.ts` skills + drift guards, templates/`new`, `quick`, CLI, MCP, learn gating.
 - `tests/cpp/` + `tests/integration/` C++ GltfLoader compatibility harness.
-- Binary smoke: `scripts/build-binary.mjs` → `dist/tideforge`, clean-env checks with Node hidden.
-- Phase F (planned, `ROADMAP.md`): rebuild the single binary on QuickJS + native shims with a
-  ≤20 MB hard gate (stretch ~10 MB), keeping CLI/skills/MCP/recipes/outputs identical.
+- Tiny binary: `npm run binary` (`scripts/build-tiny.mjs`) → `dist/tideforge`; `npm run parity`
+  (`scripts/parity-tiny.mjs`) checks Node ↔ tiny parity (byte-identical GLB/manifest/formats,
+  pixel-identical previews, spawned workers, MCP, CLI, templates); `--gates` enforces the
+  ≤20 MB size gate and check ≤1 s / build ≤2 s / view ≤5 s speed gates.
+- CI binary matrix: Linux x64 + arm64 (static), macOS universal (arm64 + x86_64), Windows x64
+  (MinGW-w64) — each builds with `scripts/build-tiny.mjs` and runs `scripts/parity-tiny.mjs`.
+- `npm run binary:bun` (`scripts/build-binary.mjs`) keeps the legacy ~105 MB Bun build.
+- Texture drift: `tests/pipeline.test.ts` fails if `src/texture-data.ts` differs from
+  `texturePattern` + `encodePng` (regenerate with `npm run textures:sync`).

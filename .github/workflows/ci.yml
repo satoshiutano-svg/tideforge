@@ -22,7 +22,21 @@ jobs:
       - run: node src/cli.ts build examples/lantern.ts --ascii
 
   binary:
-    runs-on: ubuntu-latest
+    name: binary (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+          - name: macos-universal
+            os: macos-latest
+            universal: "1"
+          - name: windows-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -31,7 +45,31 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - run: node scripts/build-binary.mjs
-      - run: ./dist/tideforge check recipes/sloop_hull.ts
-      - run: ./dist/tideforge build examples/lantern.ts --out /tmp/tf-ci --ascii
-      - run: ./dist/tideforge inspect /tmp/tf-ci/lantern.glb
+      - name: Install zlib (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Install MinGW-w64 gcc + zlib (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib
+      - name: Build tiny binary (Linux/macOS)
+        if: runner.os != 'Windows'
+        env:
+          TIDEFORGE_UNIVERSAL: ${{ matrix.universal }}
+        run: node scripts/build-tiny.mjs
+      - name: Build tiny binary (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: node scripts/build-tiny.mjs
+      - name: Parity suite (Node vs tiny)
+        run: node scripts/parity-tiny.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tideforge-${{ matrix.name }}
+          path: |
+            dist/tideforge
+            dist/tideforge.exe
+          if-no-files-found: error

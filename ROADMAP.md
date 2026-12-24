@@ -164,7 +164,8 @@ hulls, decks, platforms — with explicit walkable/explorable structure.
 
 ## Phase F — Tiny single binary: ≤20 MB hard gate, stretch ~10 MB
 
-Status: **planned** — starts after Phase A2 is committed; Step 0 is a GO/NO-GO spike.
+Status: **shipped locally (v0.1.0) — CI validates all four targets after push.** `dist/tideforge`
+is 3.06 MB static Linux x64 (was 104.6 MB); see Outcome below.
 
 Goal: the same CLI and behavior in one self-contained `dist/tideforge` of **≤20 MB** (stretch
 ~10 MB) with no Node or Bun needed.
@@ -188,6 +189,27 @@ Goal: the same CLI and behavior in one self-contained `dist/tideforge` of **≤2
 - **Tradeoff**: a JS interpreter is slower than Bun's JIT; previews spawn parallel workers to
   compensate. If preview speed is too slow, optimize hot render loops or report numbers before
   shipping.
+
+**Outcome (Phase F):**
+
+- Binary `dist/tideforge` = **3.06 MB** static Linux x64 (spike: 1.84 MB dynamic) from
+  `scripts/build-tiny.mjs`: Bun bundles `src/cli.ts` once, embedded with `native/prelude.js` as a
+  C byte array; QuickJS 2025-09-13 vendored in `native/quickjs/` (MIT); portable `native/host.c`
+  covers POSIX + Win32 (fs, sha256, zlib, spawn, stdin pump, event loop); `spawn` re-executes the
+  binary for parallel preview/tile workers; `readline` drives MCP stdio.
+- Parity: `scripts/parity-tiny.mjs` — 14/14 PASS in a clean env (`PATH=/usr/bin:/bin`, temp
+  `HOME`, no Node): GLB/glTF/OBJ/STL/PLY + manifest byte-identical to Node for sloop + lantern
+  (prelude mirrors V8 `Math.hypot` and `toLocaleString("en-US")`), previews (views/hero/sheet/
+  diagnostics) pixel-identical, parallel workers == serial, `view`, 5 `new` templates, `skill`,
+  `inspect`, `compare`, `learn`, MCP stdio, error path.
+- Speed gates: check 0.81 s / build 0.59 s / view (256 fast) 4.07 s on a CPU-throttled laptop
+  (800 MHz); idle-clock measurements 0.4–0.7 s / 0.4 s / 3.4–4.4 s — all inside 1/2/5 s gates.
+- Perf fix: procedural texture PNGs are pre-generated in `src/texture-data.ts` (base64, 128×128,
+  zlib 9) with `scripts/sync-textures.mjs` + a drift test; removes ~1.5 s of runtime texture
+  generation/zlib from QuickJS and keeps Node/Bun/tiny GLBs byte-identical.
+- CI: binary matrix builds and parity-tests Linux x64 (static), Linux arm64 (static), macOS
+  universal (arm64 + x86_64), Windows x64 (MinGW-w64 gcc + zlib). macOS/Windows builds are only
+  proven once CI runs; `npm run binary:bun` keeps the legacy Bun build.
 
 ## Field coverage matrix
 

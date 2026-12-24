@@ -30,7 +30,7 @@ recipe.ts  ->  asset.glb + manifest.json                      (default, ~0.2s, o
 
 ## Highlights
 
-- **Zero runtime dependencies.** Runs on Node.js >= 22.18 (native TypeScript type stripping) or as a **single ~105 MB executable** with no Node needed.
+- **Zero runtime dependencies.** Runs on Node.js >= 22.18 (native TypeScript type stripping) or as a **single ~3 MB executable** (embedded QuickJS + native C host) with no Node needed — Linux x64/arm64 (static), macOS universal, Windows x64.
 - **Fast, deterministic, seed-free.** Same recipe, same bytes in the same runtime; the sloop proof asset (72 parts, 6,354 tris) builds in ~0.2s.
 - **Five formats, one parser.** Export GLB, glTF (+.bin), OBJ (+.mtl), binary STL, binary/ASCII PLY. `inspect` reads all five back into a common scene for stats, bounds, and gremlin checks.
 - **Software previews that look good.** Z-buffered rasterizer with ACES tone mapping, supersampling, screen-space ambient occlusion, soft studio shadows, Fresnel/environment reflections for metals, mipmapped procedural wood/metal/fabric/stone/checker textures, a default **2K four-angle `views.png`** (four 1K orbit renders in a 2×2 grid), arbitrary-angle `tideforge view` renders, a labelled 6-view turnaround sheet with an embedded typeface, and a 2×2 diagnostic sheet (wireframe / normals / albedo / UV checker). Plus compact ASCII for terminals.
@@ -60,9 +60,10 @@ node src/cli.ts inspect out/lantern/lantern.glb
 Single binary (no Node at runtime):
 
 ```bash
-node scripts/build-binary.mjs          # → dist/tideforge (Bun compile; needs bun once)
+node scripts/build-tiny.mjs            # → dist/tideforge (~3 MB; needs bun once to bundle)
 ./dist/tideforge build recipes/sloop_hull.ts --format all --preview all --report
 env -i PATH=/usr/bin:/bin HOME=/tmp ./dist/tideforge inspect out/sloop_hull/sloop_hull.glb
+npm run parity                         # 14 Node ↔ tiny parity checks (add --gates for speed/size gates)
 ```
 
 ## CLI
@@ -237,11 +238,14 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 ## Single binary
 
-`node scripts/build-binary.mjs` (uses Bun 1.4 `build --compile`, output `dist/tideforge`, ~105 MB) produces one executable that:
+`node scripts/build-tiny.mjs` (or `npm run binary`) bundles the CLI once with Bun, then embeds it in **QuickJS 2025-09-13** (vendored under `native/quickjs/`, MIT) together with a small portable C host (`native/host.c`, `native/prelude.js`). Output `dist/tideforge` is one **~3 MB** executable (static on Linux) that:
 
 - runs all commands (`new/quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
-- loads external TypeScript recipes via `Bun.Transpiler` (Node source uses `module.stripTypeScriptTypes`);
-- still reads/writes ordinary files in the current working directory.
+- loads external TypeScript recipes with its own TS type stripper for the recipe subset (Node source uses `module.stripTypeScriptTypes`);
+- spawns parallel preview/tile workers by re-executing itself, and speaks MCP over stdio;
+- produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output and pixel-identical previews to Node source (checked by `npm run parity`).
+
+Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four. `npm run binary:bun` keeps the old ~105 MB Bun-compiled single file for comparison.
 
 Verified with `env -i PATH=/usr/bin:/bin HOME=/tmp/opencode/tf-cleanhome ./dist/tideforge build recipes/sloop_hull.ts --format all --preview all --report --ascii`.
 
@@ -254,6 +258,7 @@ skills/            8 focused agent skills (front door skills/tideforge/SKILL.md)
 src/core.ts        math, color, textures, materials, scene DSL, compiler, camera presets, quatLookAt
 src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, flat/merge helpers
 src/formats.ts     GLB/glTF(+embedded PNG textures + cameras), OBJ/MTL, STL, PLY, format readers
+src/texture-data.ts generated base64 PNGs for the 5 procedural textures (npm run textures:sync)
 src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snapshot compare
 src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
@@ -264,7 +269,13 @@ src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm
 src/templates.ts   starter recipes for tideforge new (prop, furniture, vehicle, building, character)
 src/learn.ts       gated lesson store, eval suite, versioned approve/revert
 src/index.ts       public API surface (recipes import from "tideforge")
-scripts/build-binary.mjs   single-executable builder (Bun)
+native/quickjs/    vendored QuickJS 2025-09-13 (MIT) — JS engine for the tiny binary
+native/host.c      portable C host (POSIX + Win32): fs, sha256, zlib, spawn, stdin, event loop
+native/prelude.js  Node API shims + TS recipe stripper embedded before the CLI bundle
+scripts/build-tiny.mjs     tiny binary builder (Bun bundle + QuickJS + C host → dist/tideforge)
+scripts/parity-tiny.mjs    Node ↔ tiny parity suite (outputs, commands, workers, MCP, gates)
+scripts/sync-textures.mjs  regenerates src/texture-data.ts
+scripts/build-binary.mjs   legacy Bun single-executable builder (npm run binary:bun)
 scripts/build-npm.mjs      npm package bundler
 scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
@@ -284,8 +295,11 @@ Requires Node >= 22.18 (CI runs 22.18, 24 and 26):
 
 ```bash
 node --test tests/*.test.ts
-# tests 59 · pass 59 · fail 0 (~30s)
+# tests 60 · pass 60 · fail 0 (~35s)
 npm run skills:sync                         # after editing any skills/<name>/SKILL.md
+npm run textures:sync                       # after editing texturePattern or encodePng
+npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
+npm run parity                              # 14 Node ↔ tiny parity checks (--gates adds size/speed gates)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts quick examples/lantern.ts
@@ -296,7 +310,7 @@ bash tests/integration/verify-in-isla-loader.sh
 # PASS (C++ GltfLoader reads 6042 vertices, 6354 triangles, 72 primitives, 85 nodes, 12 materials)
 ```
 
-Measured on the single binary (clean `env -i`): default sloop build (GLB + manifest) ~0.3s wall (~0.16s build); bare `--preview` 2K four-angle `views.png` ~3.2s wall (`--fast` 1K ~1.6s); full all-formats + views/hero/sheet/diag + report ~4.7s wall (parallel previews); single 1K `view` ~1.3s; `quick` (Node source, 1K views + inspect) ~3s; binary build ~0.7s; binary size 104.6 MB. Example gallery below — rendered by the same preview pipeline:
+Measured on the tiny binary (clean `env -i`; dev laptop was CPU-throttled at 800 MHz during these runs): sloop `check` 0.81s, default sloop build (GLB + manifest) 0.59s wall, 256px fast `view` 4.07s; on an idle clock the same gates measured check 0.4–0.7s, build 0.4s, view 3.4–4.4s. Previews render in parallel worker processes; binary size is 3.06 MB on Linux x64 (static), built from vendored QuickJS + a small C host. The old Bun-compiled single binary measured 104.6 MB and is still available via `npm run binary:bun`. Example gallery below — rendered by the same preview pipeline:
 
 | Garden bench — `examples/garden_bench.ts` | Storm lantern — `examples/lantern.ts` |
 | --- | --- |
@@ -307,13 +321,13 @@ Measured on the single binary (clean `env -i`): default sloop build (GLB + manif
 - The renderer is a CPU rasterizer (no PBR image-based lighting, no runtime lights beyond the fixed studio rig, no shadows across transparent parts); previews are for validation and presentation, not offline film rendering.
 - Procedural textures are tileable greyscale patterns chosen by name; recipes cannot upload arbitrary image files.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
-- Deterministic bytes are guaranteed within a runtime; Node and Bun zlib can compress embedded PNGs slightly differently, so cross-runtime GLB hashes may differ by a few hundred bytes while geometry/stats match.
+- Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats in the parity suite (the prelude mirrors V8's `Math.hypot`); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
 - Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are planned in [ROADMAP.md](ROADMAP.md) (Phases B–D); adaptive tessellation and Draco/KTX2 compression are not planned yet.
-- The current single binary is ~105 MB because it embeds the Bun runtime; Phase F in [ROADMAP.md](ROADMAP.md) targets a tiny self-contained binary with a ≤20 MB hard gate (QuickJS + native shims). Docs mean the binary as it exists today.
+- The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI; `npm run binary:bun` keeps the legacy ~105 MB Bun-compiled executable.
 
 ## Roadmap
 
-The general asset-builder plan (props, furniture, vehicles, characters, architecture, environments) lives in [`ROADMAP.md`](ROADMAP.md). Phase A (default four-angle 2K previews, `view` angles, camera presets) and Phase A2 (8 focused skills, reference ritual, `new` templates, `quick` loop, skill MCP tool) are shipped; Phases B–E cover kinematic animation, skeletal rigging/skinning, explorable spaces, and field-ready docs/validation/release; Phase F is the ≤20 MB tiny single binary.
+The general asset-builder plan (props, furniture, vehicles, characters, architecture, environments) lives in [`ROADMAP.md`](ROADMAP.md). Phase A (default four-angle 2K previews, `view` angles, camera presets) and Phase A2 (8 focused skills, reference ritual, `new` templates, `quick` loop, skill MCP tool) are shipped; Phase F (tiny ~3 MB binary via embedded QuickJS + portable C host) is shipped for Linux x64/arm64, macOS universal and Windows x64; Phases B–E cover kinematic animation, skeletal rigging/skinning, explorable spaces, and field-ready docs/validation/release.
 
 ## License
 

@@ -23,10 +23,9 @@ import {
   parseColor,
   quatLookAt,
   rgbToHex,
-  texturePattern,
   transformPoint,
 } from "./core.ts";
-import { encodePng } from "./render.ts";
+import { TEXTURE_PNG_BASE64 } from "./texture-data.ts";
 
 export const GENERATOR = "tideforge 0.1.0";
 
@@ -307,26 +306,13 @@ function addPartMesh(
   });
 }
 
-const TEXTURE_TILE_SIZE = 128;
 const texturePngCache = new Map<TextureKind, Uint8Array>();
 
+// Pre-generated from texturePattern() + encodePng(128, 128, rgba, 9); see src/texture-data.ts.
 function texturePng(kind: TextureKind): Uint8Array {
   let png = texturePngCache.get(kind);
   if (png) return png;
-  const n = TEXTURE_TILE_SIZE;
-  const rgba = new Uint8Array(n * n * 4);
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const v = Math.max(0, Math.min(1, texturePattern(kind, (x + 0.5) / n, (y + 0.5) / n)));
-      const b = Math.round(v * 255);
-      const o = (y * n + x) * 4;
-      rgba[o] = b;
-      rgba[o + 1] = b;
-      rgba[o + 2] = b;
-      rgba[o + 3] = 255;
-    }
-  }
-  png = encodePng(n, n, rgba, 9);
+  png = new Uint8Array(Buffer.from(TEXTURE_PNG_BASE64[kind], "base64"));
   texturePngCache.set(kind, png);
   return png;
 }
