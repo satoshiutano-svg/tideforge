@@ -13,7 +13,7 @@ One self-contained recipe → game-ready **GLB** (plus glTF, OBJ, STL, PLY), CPU
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 ![Single binary](https://img.shields.io/badge/single_binary-~3_MB-blueviolet.svg)
 
-<img src="docs/media/hero.png" width="640" alt="Hero render of the 72-part sloop hull built from one TypeScript recipe">
+<img src="docs/media/turntable.gif" width="520" alt="360° turntable of the 72-part sloop hull built from one TypeScript recipe">
 
 <sub>The 72-part sloop hull from `recipes/sloop_hull.ts`, built and rendered by Tideforge's own CPU renderer.</sub>
 
@@ -84,23 +84,29 @@ My asset: <describe what you want>
 ## Gallery
 
 <p align="center">
-  <img src="docs/media/turntable.gif" width="520" alt="360° turntable of the 72-part sloop hull">
-  <br><sub>360° turntable — fixed camera, 48 frames, 5.8 s per rotation, rendered by Tideforge's own CPU renderer.</sub>
+  <img src="docs/media/hero.png" width="520" alt="Hero render of the 72-part sloop hull">
+  <br><sub><code>hero.png</code> — hero shot, <code>--preview all</code></sub>
 </p>
 <p align="center">
   <img src="docs/media/views.png" width="600" alt="Default preview: 2048×2048 four-angle views sheet, four 1K renders in a 2×2 grid">
-  <br><sub><code>views.png</code> — the default preview: four 1K orbit angles in one 2K sheet.</sub>
+  <br><sub><code>views.png</code> — default preview: four 1K orbit angles in one 2K sheet</sub>
 </p>
-
-| Six-view turnaround — `sheet.png` | Diagnostic sheet — `diagnostics.png` |
-| --- | --- |
-| <img src="docs/media/turnaround.png" width="380" alt="Six-view turnaround sheet"> | <img src="docs/media/diagnostics.png" width="380" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker"> |
-
-<sub><code>--preview all</code> adds the hero shot (top of this page), the labelled turnaround and the 2×2 diagnostic sheet (wireframe / normals / albedo / UV checker).</sub>
-
-| Garden bench — `examples/garden_bench.ts` | Storm lantern — `examples/lantern.ts` |
-| --- | --- |
-| <img src="docs/media/bench.png" width="380" alt="Garden bench render"> | <img src="docs/media/lantern.png" width="380" alt="Storm lantern render"> |
+<p align="center">
+  <img src="docs/media/turnaround.png" width="520" alt="Six-view turnaround sheet">
+  <br><sub><code>sheet.png</code> — labelled 6-view turnaround</sub>
+</p>
+<p align="center">
+  <img src="docs/media/diagnostics.png" width="520" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker">
+  <br><sub><code>diagnostics.png</code> — wireframe / normals / albedo / UV checker</sub>
+</p>
+<p align="center">
+  <img src="docs/media/bench.png" width="520" alt="Garden bench render from examples/garden_bench.ts">
+  <br><sub><code>bench.png</code> — garden bench, <code>examples/garden_bench.ts</code></sub>
+</p>
+<p align="center">
+  <img src="docs/media/lantern.png" width="520" alt="Storm lantern render from examples/lantern.ts">
+  <br><sub><code>lantern.png</code> — storm lantern, <code>examples/lantern.ts</code></sub>
+</p>
 
 ## CLI at a glance
 

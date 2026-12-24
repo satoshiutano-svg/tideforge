@@ -44,7 +44,7 @@ jobs:
           node-version: "26"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.4.4"
       - name: Install zlib (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
@@ -53,6 +53,7 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
+          path-type: inherit
           update: false
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib
       - name: Build tiny binary (Linux/macOS)

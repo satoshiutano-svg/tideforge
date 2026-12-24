@@ -67,7 +67,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     lines.push(`  ${JSON.stringify(s.name)}: {`);
     lines.push(`    name: ${JSON.stringify(s.name)},`);
     lines.push(`    description: ${JSON.stringify(s.description)},`);
-    lines.push(`    content: ${JSON.stringify(s.content)},`);
+    // Emit content as an array of lines joined at runtime instead of one long string.
+    // Bundlers (bun) rewrite long newline-containing strings into template literals, and
+    // some bun builds (macOS 1.5.0) mis-escape those when the markdown has backticks/`${`.
+    lines.push("    content: [");
+    for (const line of s.content.split("\n")) lines.push(`      ${JSON.stringify(line)},`);
+    lines.push('    ].join("\\n"),');
     lines.push("  },");
   }
   lines.push("};");
