@@ -157,7 +157,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four.
 
-Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (measured 3.06 MB on Linux x64), `check` ≤ 1 s, default sloop build ≤ 2 s, `view --size 256 --fast` ≤ 5 s.
+Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (measured ~3.1 MB on Linux x64), `check` ≤ 1 s, default sloop build ≤ 2 s, `view --size 256 --fast` ≤ 5 s.
 
 ## Project layout
 
@@ -192,7 +192,7 @@ examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass can
 docs/CLI.md        this file
 docs/API.md        recipe API reference
 docs/GALLERY.md    full render gallery (linked from README)
-docs/media/        renders (turntable GIF, car, bench, views, hero, turnaround, diagnostics, lantern)
+docs/media/        renders (turntable GIF, car, bench, views, hero, sheet, diagnostics, lantern)
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift

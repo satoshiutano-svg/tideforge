@@ -13,8 +13,8 @@ More renders from Tideforge's own CPU renderer. Back to [README](../README.md).
   <br><sub><code>views.png</code> — default preview: four 1K orbit angles in one 2K sheet</sub>
 </p>
 <p align="center">
-  <img src="media/turnaround.png" width="520" alt="Six-view turnaround sheet">
-  <br><sub><code>turnaround.png</code> — labelled 6-view turnaround</sub>
+  <img src="media/sheet.png" width="520" alt="Six-view turnaround sheet">
+  <br><sub><code>sheet.png</code> — labelled 6-view turnaround</sub>
 </p>
 <p align="center">
   <img src="media/diagnostics.png" width="520" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker">
