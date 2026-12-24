@@ -126,6 +126,7 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
   assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/tideforge-refs/);
   assert.match(SKILLS["tideforge-reference"].content, /assumed: true/);
   assert.match(SKILLS["tideforge-reference"].content, /REFERENCE/);
+  assert.match(SKILLS["tideforge-reference"].content, /scripts\/fetch-refs\.mjs/);
   assert.match(SKILLS["tideforge-recipe"].content, /defineAsset/);
   assert.match(SKILLS["tideforge-recipe"].content, /Part breakdown menu/);
   assert.match(SKILLS["tideforge-recipe"].content, /Chair/);
@@ -201,6 +202,24 @@ test("skill installer writes all 8 skills for claude, codex and opencode", () =>
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("fetch-refs helper: help works and bad args exit 2", () => {
+  const script = path.join(ROOT, "scripts", "fetch-refs.mjs");
+  const run = (args: string[]) => spawnSync(NODE, [script, ...args], { encoding: "utf8", timeout: 15_000 });
+  const help = run(["--help"]);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage: node scripts\/fetch-refs\.mjs/);
+  assert.match(help.stdout, /\/tmp\/tideforge-refs/);
+  const missing = run([]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /missing subject/);
+  const badN = run(["lantern", "--n", "99"]);
+  assert.equal(badN.status, 2);
+  assert.match(badN.stderr, /--n must be an integer 1\.\.12/);
+  const unknown = run(["lantern", "--bogus"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown option/);
 });
 
 test("CLI skill: list, print one, install via --home, unknown exits 2", () => {

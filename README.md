@@ -43,7 +43,7 @@ Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiut
    Do not run npm install. Run the CLI as `node src/cli.ts` (needs Node >= 22.18; if Node is missing or older, stop and tell me how to install it).
    Only if I ask for the single binary: `npm run binary` (needs Bun and a C compiler) and use ./dist/tideforge instead.
 2. Read skills/tideforge/SKILL.md first — that one skill is enough to build a clean asset. Load other skills from skills/<name>/SKILL.md or `node src/cli.ts skill <name>` only when needed.
-3. Before modeling, if you can fetch and view images, follow the tideforge-reference ritual: 3-6 real reference images, view them all, write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
+3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference images with `node scripts/fetch-refs.mjs "<my subject>"` (or your own image tools), view them all, write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
 4. Write `recipes/<name>.ts` from the skeleton in skills/tideforge/SKILL.md (minimal recipe in skills/tideforge-recipe/SKILL.md; palettes in skills/tideforge-materials/SKILL.md), then loop `node src/cli.ts quick recipes/<name>.ts` until it exits 0. Open out/<name>/views.png, compare with the references, fix the biggest mismatch (max 3 passes).
 5. Show me out/<name>/views.png, report the final stats line, and honestly say what still differs from the references. Never commit out/ or dist/.
 

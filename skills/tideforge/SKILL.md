@@ -31,7 +31,7 @@ export default defineAsset({
 });
 ```
 
-2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images. If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the recipe: sizes, parts, palette.
+2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images (fast: `node scripts/fetch-refs.mjs "<subject>"`). If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the recipe: sizes, parts, palette.
 
 3. **Build + check:**
    `node src/cli.ts quick recipes/my_asset.ts`

@@ -98,7 +98,7 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 | Skill | Use when |
 | --- | --- |
 | `tideforge` | Start here: self-contained 5-step fast path (enough alone for a clean asset), primitive chooser, 6-question visual QA, quick error fixes, skill map |
-| `tideforge-reference` | Look-before-you-model ritual: 3–6 real images → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
+| `tideforge-reference` | Look-before-you-model ritual: 3–6 real images (fast key-free fetch via `scripts/fetch-refs.mjs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
 | `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), minimal recipe, API, shape patterns, common mistakes |
 | `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) + roughness/metallic/texture/alpha rules |
 | `tideforge-look` | 6-question visual QA, defect → fix table, `view` angles/modes, stop rule |
@@ -178,6 +178,7 @@ scripts/parity-tiny.mjs    Node ↔ tiny parity suite (outputs, commands, worker
 scripts/build-npm.mjs      npm package bundler (dist/npm/cli.js + index.js)
 scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 scripts/sync-textures.mjs  regenerates src/texture-data.ts from texturePattern + encodePng
+scripts/fetch-refs.mjs     key-free reference image downloader (Openverse → /tmp/tideforge-refs/)
 skills/            8 focused agent skills (front door skills/tideforge/SKILL.md), embedded byte-identically in src/skills-data.ts
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
 examples/lantern.ts        small prop with emissive glass, textures and camera presets
