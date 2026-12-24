@@ -90,31 +90,94 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
     assert.equal(file, SKILLS[name].content, `${name}: skills/<name>/SKILL.md drifted from src/skills-data.ts — run npm run skills:sync`);
     assert.match(file, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`), `${name}: frontmatter name must equal folder`);
     const lines = file.replace(/\n$/, "").split("\n").length;
-    const max = name === "tideforge-recipe" || name === "tideforge-reference" ? 130 : 80;
+    const max = name === "tideforge-recipe" ? 130 : name === "tideforge" ? 110 : 80;
     assert.ok(lines <= max, `${name}: ${lines} lines exceeds budget ${max}`);
+    // Small models copy commands literally: no bare `tideforge <cmd>` that only works with the binary.
+    assert.doesNotMatch(
+      file,
+      /(^|[ \t`])tideforge (quick|new|build|view|check|inspect|compare|mcp|skill|learn)\b/m,
+      `${name}: use \`node src/cli.ts <cmd>\` (binary note is fine, bare commands are not)`,
+    );
   }
+
+  // Every command a skill tells the agent to run must be a real CLI subcommand.
+  const allowedCmds = new Set(["new", "quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn"]);
+  const seenCmds = new Set<string>();
+  for (const name of SKILL_NAMES) {
+    for (const m of SKILLS[name].content.matchAll(/node src\/cli\.ts ([a-z][a-z-]*)/g)) {
+      assert.ok(allowedCmds.has(m[1]), `${name}: unknown CLI subcommand "${m[1]}"`);
+      seenCmds.add(m[1]);
+    }
+  }
+  assert.deepEqual([...seenCmds].sort(), [...allowedCmds].sort(), "skills should cover every CLI subcommand");
 
   // Content contracts agents rely on.
   const front = SKILLS.tideforge.content;
   assert.equal(SKILL_MD, front);
   for (const name of SKILL_NAMES) assert.ok(front.includes(name), `front door must mention ${name}`);
-  assert.match(front, /tideforge new/);
-  assert.match(front, /tideforge quick/);
-  assert.match(front, /tideforge mcp/);
-  assert.match(front, /tideforge learn/);
+  assert.match(front, /node src\/cli\.ts new/);
+  assert.match(front, /node src\/cli\.ts quick/);
+  assert.match(front, /node src\/cli\.ts mcp/);
+  assert.match(front, /node src\/cli\.ts learn/);
+  assert.match(front, /Primitive chooser/);
+  assert.match(front, /Silhouette/);
+  assert.match(front, /REFERENCE/);
+  assert.match(front, /views\.png/);
   assert.match(SKILLS["tideforge-reference"].content, /3–6/);
   assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/tideforge-refs/);
+  assert.match(SKILLS["tideforge-reference"].content, /assumed: true/);
   assert.match(SKILLS["tideforge-reference"].content, /REFERENCE/);
   assert.match(SKILLS["tideforge-recipe"].content, /defineAsset/);
+  assert.match(SKILLS["tideforge-recipe"].content, /Part breakdown menu/);
+  assert.match(SKILLS["tideforge-recipe"].content, /Chair/);
+  assert.match(SKILLS["tideforge-recipe"].content, /House/);
+  assert.match(SKILLS["tideforge-recipe"].content, /Common recipe mistakes/);
   assert.match(SKILLS["tideforge-materials"].content, /roughness/);
+  assert.match(SKILLS["tideforge-materials"].content, /Wooden prop/);
+  assert.match(SKILLS["tideforge-materials"].content, /Vehicle/);
+  assert.match(SKILLS["tideforge-materials"].content, /Lantern/);
   assert.match(SKILLS["tideforge-look"].content, /views\.png/);
+  assert.match(SKILLS["tideforge-look"].content, /Defect → fix table/);
   assert.match(SKILLS["tideforge-debug"].content, /TF045/);
+  assert.match(SKILLS["tideforge-debug"].content, /Common recipe mistakes/);
   assert.match(SKILLS["tideforge-workflow"].content, /--against/);
   assert.match(SKILLS["tideforge-mcp"].content, /tideforge_skill/);
 
   const catalog = skillCatalog();
   assert.equal(catalog.length, 8);
   for (const s of catalog) assert.ok(s.description.length > 20 && s.lines > 10);
+});
+
+test("skills: executable examples — complete recipe and palette blocks compiles cleanly", async () => {
+  const dir = tempDir("skill-examples");
+  try {
+    const recipeSkill = SKILLS["tideforge-recipe"].content;
+    const tsBlocks = [...recipeSkill.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
+    const fullRecipes = tsBlocks.filter((b) => b.includes("export default defineAsset("));
+    assert.ok(fullRecipes.length >= 1, "tideforge-recipe must include a complete runnable recipe");
+    for (const [i, block] of fullRecipes.entries()) {
+      const file = path.join(dir, `skill_recipe_${i}.ts`);
+      fs.writeFileSync(file, block);
+      const res = await checkRecipe(file);
+      assert.equal(res.summary.errors, 0, `skill recipe example ${i} has errors: ${JSON.stringify(res.gremlins)}`);
+      assert.equal(res.checksOk, true, `skill recipe example ${i} fails a check`);
+    }
+
+    const materialsSkill = SKILLS["tideforge-materials"].content;
+    const palettes = [...materialsSkill.matchAll(/```ts\n(palette: \{[\s\S]*?\n\},)\n```/g)].map((m) => m[1]);
+    assert.ok(palettes.length >= 5, `expected 5 complete palette blocks, found ${palettes.length}`);
+    for (const [i, block] of palettes.entries()) {
+      const key = /palette:\s*\{\s*\n\s*([a-zA-Z_][\w]*):/.exec(block)?.[1];
+      assert.ok(key, `palette block ${i} has no first key`);
+      const src = `import { defineAsset, part, box } from "tideforge";\n\nexport default defineAsset({\n  name: "palette_test",\n  ${block}\n  build: () => [part("cube", box({ size: [1, 1, 1], bevel: 0.02 }), "${key}")],\n});\n`;
+      const file = path.join(dir, `palette_${i}.ts`);
+      fs.writeFileSync(file, src);
+      const res = await checkRecipe(file);
+      assert.equal(res.summary.errors, 0, `palette block ${i} (${key}) has errors: ${JSON.stringify(res.gremlins)}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("skill installer writes all 8 skills for claude, codex and opencode", () => {
@@ -211,7 +274,7 @@ test("CLI new: writes starter, defaults to prop + recipes/, refuses overwrite, v
     assert.equal(d.status, 0, d.stderr);
     assert.equal(
       d.stdout.trim(),
-      "ok created recipes/my_crate.ts (prop template) → next: tideforge quick recipes/my_crate.ts",
+      "ok created recipes/my_crate.ts (prop template) → next: node src/cli.ts quick recipes/my_crate.ts",
     );
     const file = path.join(cwd, "recipes", "my_crate.ts");
     assert.equal(fs.readFileSync(file, "utf8"), renderTemplate("prop", "my_crate"));

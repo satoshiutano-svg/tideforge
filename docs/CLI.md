@@ -102,16 +102,17 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 
 | Skill | Use when |
 | --- | --- |
-| `tideforge` | Front door / router: fast path, hard rules, command sheet, skill map |
-| `tideforge-reference` | Look-before-you-model ritual: fetch 3–6 real web images, view them all, write the reference block, reduce to 3–6 primitives, compare renders back |
-| `tideforge-recipe` | Writing/editing a recipe: API one-pager, shape patterns, clean-geometry rules |
-| `tideforge-materials` | Picking colors/roughness/metallic/textures; copy-paste PBR palette presets |
-| `tideforge-look` | Reading `views.png`, choosing `view` angles/modes, camera presets, stop rule |
-| `tideforge-debug` | Any `TFxxx` gremlin → cause → fix, budget cuts, winding/normals, 3-strike rule |
-| `tideforge-workflow` | Command loop, token discipline, finish checklist, report template |
-| `tideforge-mcp` | MCP config snippets, tool map, compact call order |
+| `tideforge` | Start here: self-contained 5-step fast path (enough alone for a clean asset), primitive chooser, 6-question visual QA, quick error fixes, skill map |
+| `tideforge-reference` | Look-before-you-model ritual: 3–6 real images → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
+| `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), minimal recipe, API, shape patterns, common mistakes |
+| `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) + roughness/metallic/texture/alpha rules |
+| `tideforge-look` | 6-question visual QA, defect → fix table, `view` angles/modes, stop rule |
+| `tideforge-debug` | Common recipe mistakes first, then every `TFxxx` gremlin → cause → fix, budget cuts, 3-strike rule |
+| `tideforge-workflow` | New-asset loop, edit-with-`--against` regression, token discipline, finish checklist, report template |
+| `tideforge-mcp` | MCP config snippets, 8-tool map, compact call order |
 
-Typical agent loop: load `tideforge` + the needed skill → fetch and view 3–6 reference images → `tideforge new <name> --template <t>` → edit the recipe → `tideforge quick recipes/<name>.ts` → open `views.png`, compare with the references, fix the biggest mismatch (≤3 passes) → report honestly.
+Skills spell commands as `node src/cli.ts …` (source checkout); built-binary and npm users substitute `tideforge`.
+Typical agent loop: load `tideforge` alone → reference images (or `assumed: true`) → `new` from a template → edit → `quick` → open `views.png`, fix the biggest mismatch (≤3 passes) → report honestly.
 
 ### MCP server
 

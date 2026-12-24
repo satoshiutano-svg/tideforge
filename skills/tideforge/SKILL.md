@@ -1,53 +1,95 @@
 ---
 name: tideforge
-description: Build any procedural 3D asset (prop, furniture, vehicle, character, building, environment) from a self-contained TypeScript recipe to GLB/OBJ/STL/PLY with previews and diagnostics. Load this first for any Tideforge 3D task; it routes to 7 focused skills.
+description: Start here for any Tideforge 3D asset. This one skill is enough to build a clean, recognizable asset from a TypeScript recipe to GLB with previews; it also routes to 7 optional helper skills (reference, recipe, materials, look, debug, workflow, mcp).
 ---
 
-# Tideforge — front door
+# Tideforge — start here
 
-One self-contained TS recipe → game-ready GLB (+ glTF/OBJ/STL/PLY) + CPU previews + fixes.
-Binary `tideforge` (repo: `./dist/tideforge`; source: `node src/cli.ts`).
-Docs: `README.md` · `docs/CLI.md` · `docs/API.md`.
+One TypeScript recipe → game-ready GLB (+ glTF/OBJ/STL/PLY) + CPU previews + fixes.
+**You can finish a complete asset with this file alone.** Other skills are optional helpers.
 
-## Fast path (follow it, don't improvise)
+Run every command from the repo root. Canonical command: `node src/cli.ts` (built binary? use `tideforge` instead).
+World rules: **Y-up, metres, front +Z, feet on y = 0**.
 
-1. **Look before you model** → load `tideforge-reference`. Fetch 3–6 real web images, view them all, write the reference block, choose 3–6 simple primitives.
-2. **Start from a template** → `tideforge new <name> --template prop|furniture|vehicle|building|character` (default prop) writes `recipes/<name>.ts`.
-3. **Fill the recipe** with `tideforge-recipe` (API + shape patterns) and `tideforge-materials` (color/roughness presets).
-4. **Loop** with `tideforge quick recipes/<name>.ts` = check + GLB + fast 1K `views.png` + inspect. Fix every `err TFxxx … | fix: …` line and run again.
-5. **Compare** `out/<name>/views.png` with the reference images; fix the biggest mismatch first (`tideforge-look`). Use `tideforge view` for close-ups, other angles or diagnostic modes.
-6. **Finish** with the `tideforge-workflow` checklist; before changing an approved asset use `--against` regression.
+## 5-step fast path
+
+1. **Create the recipe from a template** (never start from a blank file):
+
+   | You want | Template |
+   | --- | --- |
+   | prop, tool, crate, lamp, weapon | `prop` |
+   | table, bench, chair, shelf | `furniture` |
+   | car, cart, boat, vehicle | `vehicle` |
+   | hut, house, shed, tower | `building` |
+   | humanoid, character blockout | `character` |
+
+   `node src/cli.ts new my_asset --template prop` → writes `recipes/my_asset.ts`.
+
+2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images. If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the template: sizes, parts, palette.
+
+3. **Build + check:**
+   `node src/cli.ts quick recipes/my_asset.ts`
+   Prints 3 lines: `ok …`, output paths, and `next: …`. Writes `out/my_asset/my_asset.glb` + fast 1024² `out/my_asset/views.png`.
+   On `err TFxxx … | fix: …`: apply the **first** fix and rerun. Warnings do not block.
+
+4. **Open `out/my_asset/views.png`** and answer these 6 questions:
+   - [ ] Silhouette matches the reference (or what you described)?
+   - [ ] Proportions right (width : height : depth)?
+   - [ ] Feet touch `y = 0`; nothing floating, sunk or cut off?
+   - [ ] 3–5 main colors read correctly (wood, metal, glass look right)?
+   - [ ] Recognizable as the object in one second?
+   - [ ] No clutter of tiny parts; signature feature present?
+
+   Fix the **biggest** mismatch only → rerun `quick` → open the new `views.png`. Max 3 passes, then 1 detail pass.
+
+5. **Report in 4 lines:** what you built (recipe → GLB + views.png) · stats (tris, verts, KB, parts, bounds, gremlins) · matches reference + any honest gap · next step. Full finish checklist: `tideforge-workflow`.
+
+## Primitive chooser
+
+| Shape you see | Use |
+| --- | --- |
+| crate, wall, panel, car body | `box({ size: [x, y, z], bevel: 0.02 })` |
+| wheel, pipe, leg, post, drum | `cylinder({ radius, height, segments: 16 })` (axis Y; wheel: `rot: [0, 0, Math.PI / 2]`) |
+| bottle, vase, lamp base, turned leg | `lathe({ profile: [[r, y], ...], segments: 20 })` |
+| hull, car shell, canopy, curved roof | `loft({ sections: [{ z, points: [[x, y], ...] }] })` |
+| handle, rail, frame, cable | `tube({ points: [[x, y, z], ...], radius })` |
+| sign, gable, flat bracket | `extrude({ points: [[x, y], ...], depth })` |
+| row of slats, bars, bolts | loop + `transformGeometry` + `mergeGeometries` |
+| head, boulder, fruit, globe | `sphere({ radius })` (squash with `scale`) |
+
+More part recipes (chair, barrel, lantern, car, house, tree) are in `tideforge-recipe`.
 
 ## Hard rules
 
-- One recipe file; the only import allowed is `from "tideforge"`. No packages, no files, no network.
-- Y-up, metres, front = +Z. Part/group names unique. Put the reference block in a top comment.
-- Fix errors before judging renders. Never dump `manifest.json`, `report.json`, GLB or base64 into context.
-- Same error 3 times → stop and report the exact command + stderr as BLOCKED.
+- One file, only `import ... from "tideforge"`. No other imports, files or network.
+- `part(name, geometry, "paletteKey", { pos, rot, scale })`. Transforms use `pos`/`rot`/`scale` (radians), **not** `position`/`rotation`.
+- Names of parts and groups are unique across the whole asset.
+- Bevel every box bigger than 20 cm: `box({ size: [x, y, z], bevel: 0.02 })`. Raw boxes look like programmer art.
+- Use 3–6 palette keys and use them all. Real metals: `metallic 0.85–0.95`. Everything else: `metallic ≤ 0.05`.
+- Set an explicit `budget: { triangles: 8000, bytes: 300_000, parts: 60 }`.
+- Never print `manifest.json`, `report.json`, GLB or base64 into the conversation.
 - Never commit, push, publish or delete user files unless the user explicitly says yes.
-- Reference images live in `/tmp/tideforge-refs/<name>/` only and are never committed.
-- Exit codes: 0 ok · 1 asset/check/regression failure · 2 usage/IO error.
+- Same error 3 times → stop and report BLOCKED with the exact command and error.
 
-## Commands
+## Quick error fixes
 
-- `tideforge new <name> [--template T] [--out DIR]` → starter recipe
-- `tideforge quick <recipe.ts> [--out DIR] [--against PATH] [--json] [-q]` → check + build + 1K views + inspect
-- `tideforge build <recipe.ts...> [--preview] [--preview all] [--format all] [--report] [--ascii] [--against PATH]`
-- `tideforge view <recipe.ts> [--azimuth LIST] [--elevation N] [--size N] [--camera NAME] [--mode MODE]`
-- `tideforge check <recipe.ts>` · `tideforge inspect <file>` · `tideforge compare <before> <after>`
-- `tideforge skill [name]` · `tideforge skill --install` · `tideforge mcp` · `tideforge learn ...`
-- If MCP is available: `tideforge_skill { name }` returns any skill; other tools are in `tideforge-mcp`.
+- `err recipe.ts: …` syntax/type error → read the reported line in the recipe, fix the odd line, rerun.
+- `TF020–TF023` budget → merge same-material parts, lower segments (cylinder 16, sphere 16×10), or raise that budget value.
+- `TF042` unused palette key (warn) → use the key on a part or delete it.
+- `TF011` zero-area triangle → remove duplicate/collinear points or reduce bevel.
+- `TF045` textured primitive without UVs → use a built-in primitive or drop `texture`.
+- Anything else → load `tideforge-debug`.
 
-## Skill map — load only what the step needs
+## When you need more (load only one)
 
 | Skill | Load when |
 | --- | --- |
-| `tideforge-reference` | Before modeling any real object: fetch + view 3–6 web images, reduce to simple shapes, compare loop |
-| `tideforge-recipe` | Writing/editing the recipe: API, geometry signatures, shape patterns, clean-geometry rules |
-| `tideforge-materials` | Choosing colors/roughness/metallic/textures; PBR palette presets |
-| `tideforge-look` | Reading `views.png`, picking `view` angles/modes, recipe camera presets, stop rule |
-| `tideforge-debug` | Any error/gremlin `TFxxx`, budget fixes, `inspect`/`compare` problems |
-| `tideforge-workflow` | Exact command loop, token discipline, finish checklist and report template |
-| `tideforge-mcp` | Setting up or calling Tideforge over MCP |
+| `tideforge-reference` | You have image/web tools: 3–6 reference images → reference block → compare |
+| `tideforge-recipe` | Part breakdown menus, full API, shape patterns, common recipe mistakes |
+| `tideforge-materials` | Ready-to-copy full `palette: {}` blocks for wood, furniture, vehicle, building, lantern |
+| `tideforge-look` | Visual QA checklist, defect → fix table, `view` angles and modes |
+| `tideforge-debug` | Any TFxxx error, budget cuts, normals/winding, 3-strike rule |
+| `tideforge-workflow` | Edit-with-`--against` regression, finish checklist, report template |
+| `tideforge-mcp` | Using Tideforge over MCP or adding the server |
 
-Skills are embedded in the CLI (`src/skills-data.ts`) — run `npm run skills:sync` after editing any file in `skills/`.
+Commands: `node src/cli.ts skill <name>` prints one skill · `node src/cli.ts skill --install` installs all 8 · `node src/cli.ts mcp` starts the stdio MCP server · `node src/cli.ts learn` manages lessons.

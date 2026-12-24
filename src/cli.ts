@@ -93,6 +93,14 @@ EXIT CODES  0 ok  ·  1 asset/check/regression failure  ·  2 usage or IO error
 
 class UsageError extends Error {}
 
+// How the CLI was invoked, so `next:` hints can be copy-pasted: from a source checkout
+// (`node src/cli.ts ...`) or as the tiny binary / npm bin (`tideforge ...`).
+function cliPrefix(): string {
+  const entry = String(process.argv[1] ?? "").replace(/\\/g, "/");
+  return /(^|\/)src\/cli\.ts$/.test(entry) ? "node src/cli.ts" : "tideforge";
+}
+const CLI_PREFIX = cliPrefix();
+
 const PREVIEW_ALIASES: Record<string, PreviewKind[]> = {
   views: ["views"],
   hero: ["hero"],
@@ -561,7 +569,7 @@ async function cmdNew(parsed: Parsed): Promise<number> {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, renderTemplate(templateRaw, name));
-  const next = `tideforge quick ${disp(file)}`;
+  const next = `${CLI_PREFIX} quick ${disp(file)}`;
   if (flags.json) {
     console.log(JSON.stringify({ ok: true, name, template: templateRaw, file: disp(file), next }));
     return 0;
@@ -611,7 +619,7 @@ async function cmdQuick(parsed: Parsed): Promise<number> {
       return 1;
     }
     console.log(`err ${recipe}: ${message}`);
-    console.log(`next: fix the recipe error, then rerun tideforge quick ${recipe}`);
+    console.log(`next: fix the recipe error, then rerun ${CLI_PREFIX} quick ${recipe}`);
     return 1;
   }
 
@@ -642,14 +650,14 @@ async function cmdQuick(parsed: Parsed): Promise<number> {
   let next: string;
   if (errors.length > 0) {
     const g = errors[0];
-    next = `fix ${g.code} ${g.id} — ${g.fix} · then rerun tideforge quick ${recipe}`;
+    next = `fix ${g.code} ${g.id} — ${g.fix} · then rerun ${CLI_PREFIX} quick ${recipe}`;
   } else if (comparison && !comparison.ok) {
     const ids = comparison.checks.newlyFailing.slice(0, 3).join(", ");
-    next = `fix regression${ids ? ` (${ids})` : ""} vs ${flags.against} · then rerun tideforge quick ${recipe}`;
+    next = `fix regression${ids ? ` (${ids})` : ""} vs ${flags.against} · then rerun ${CLI_PREFIX} quick ${recipe}`;
   } else if (!ok) {
-    next = `inspect ${res.files.glb ? disp(res.files.glb) : recipe} for the failing check, then rerun tideforge quick ${recipe}`;
+    next = `inspect ${res.files.glb ? disp(res.files.glb) : recipe} for the failing check, then rerun ${CLI_PREFIX} quick ${recipe}`;
   } else {
-    next = `open ${disp(viewsFile)} and compare with the reference; fix the biggest mismatch, then rerun tideforge quick ${recipe}`;
+    next = `open ${disp(viewsFile)} and compare with the reference; fix the biggest mismatch, then rerun ${CLI_PREFIX} quick ${recipe}`;
   }
 
   if (quiet) return ok ? 0 : 1;
