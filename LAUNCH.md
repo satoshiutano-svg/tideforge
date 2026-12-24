@@ -2,7 +2,7 @@
 
 ## One-liner
 
-**Tideforge — code in, 3D asset out.** Zero-dependency TypeScript recipes → validated GLB/glTF/OBJ/STL/PLY + software previews + gremlin diagnostics + MCP server, in ~0.2s or as one 104 MB binary.
+**Tideforge — code in, 3D asset out.** Zero-dependency TypeScript recipes → validated GLB/glTF/OBJ/STL/PLY + software previews + gremlin diagnostics + MCP server, in ~0.2s or as one ~105 MB binary.
 
 ## Elevator pitch
 
@@ -21,9 +21,9 @@ Honest caveat: "number one on GitHub" cannot be guaranteed. This kit maximizes t
 ## Numbers to quote
 
 - 0 runtime dependencies; ~7.1k lines of TypeScript across 10 source files.
-- Sloop proof: 72 parts, 6,354 tris, 6,042 verts, 12 materials, 85 nodes, 308 KB GLB; default build ~0.15s (0.21s incl. binary startup); full formats + hero/sheet/diag + report ~3.5s wall (parallel previews).
-- Fast previews (`--preview all --fast`): ~2.1s wall.
-- Single binary: 104.3 MB, builds in ~0.6s with Bun 1.4, verified with Node hidden from `PATH`.
+- Sloop proof: 72 parts, 6,354 tris, 6,042 verts, 12 materials, 85 nodes, 308 KB GLB; default build ~0.15s source / ~0.19s binary; full formats + hero/sheet/diag + report ~2.4s wall (parallel previews).
+- Fast previews (`--preview all --fast`): ~1.5s wall.
+- Single binary: 104.5 MB, builds in ~0.8s with Bun 1.4, verified with Node hidden from `PATH`.
 - Tests: 49 pass in ~7s (core, geometry, formats, diagnostics, render, CLI, parallel previews, MCP, learn gating).
 - C++ GltfLoader integration: PASS on sloop GLB.
 
@@ -71,7 +71,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"js
 **Show HN title:** Show HN: Tideforge – procedural 3D assets from TypeScript, zero deps, one binary
 
 **Show HN body:**
-I built Tideforge because I wanted coding agents (and myself) to make 3D props without dragging in Blender, Python, or a browser stack. A recipe is one self-contained TS file: primitives/lathes/lofts/tubes → GLB/glTF/OBJ/STL/PLY. Default output is one line of stats plus actionable diagnostics (winding, normals, budgets, missing UVs); previews are opt-in software renders (hero, turnaround sheet, wireframe/normals/albedo/UV diagnostics). It also ships a stdio MCP server, a compact skill for Claude Code/Codex/OpenCode, and a gated lessons loop. There is a 104 MB single binary built with Bun compile (no Node needed), or run the TS directly on Node 22.18+. Proof asset: a 72-part sloop hull verified with a C++ glTF loader. Source, benchmarks and honest limits in the README — feedback welcome.
+I built Tideforge because I wanted coding agents (and myself) to make 3D props without dragging in Blender, Python, or a browser stack. A recipe is one self-contained TS file: primitives/lathes/lofts/tubes → GLB/glTF/OBJ/STL/PLY. Default output is one line of stats plus actionable diagnostics (winding, normals, budgets, missing UVs); previews are opt-in software renders (hero, turnaround sheet, wireframe/normals/albedo/UV diagnostics). It also ships a stdio MCP server, a compact skill for Claude Code/Codex/OpenCode, and a gated lessons loop. There is a ~105 MB single binary built with Bun compile (no Node needed), or run the TS directly on Node 22.18+. Proof asset: a 72-part sloop hull verified with a C++ glTF loader. Source, benchmarks and honest limits in the README — feedback welcome.
 
 **Short post:**
 Tideforge: code in, 3D asset out. Zero-dep TS recipes → GLB/glTF/OBJ/STL/PLY + software previews + gremlin fixes + MCP server + single binary. Built for agents and humans. 72-part sloop in ~0.2s, 49 tests green. MIT.
@@ -83,7 +83,7 @@ Tideforge: code in, 3D asset out. Zero-dep TS recipes → GLB/glTF/OBJ/STL/PLY +
 - Hacker News (Show HN), Reddit (r/threejs, r/gamedev, r/proceduralgeneration), X/Twitter with hero + diagnostics image, LinkedIn short post.
 - MCP directories (e.g. awesome-mcp-servers, Smithery/Pulse listings) — submit `tideforge mcp` with tool list.
 - Agent-skill directories / awesome-agent-skills; add `skills/tideforge/SKILL.md`.
-- npm + GitHub releases with prebuilt binaries (`dist/tideforge` Linux x64; note size 104 MB and macOS/Windows build instructions via `scripts/build-binary.mjs`).
+- npm + GitHub releases with prebuilt binaries (`dist/tideforge` Linux x64; note size ~105 MB and macOS/Windows build instructions via `scripts/build-binary.mjs`).
 - Relevant awesome lists: procedural-generation, creative-coding, typescript-3d.
 
 ## Metrics to watch
