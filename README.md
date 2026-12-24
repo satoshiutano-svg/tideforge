@@ -79,7 +79,7 @@ My asset: <describe what you want>
 - **Gremlins, not generic errors.** Stable codes (`TF001`–`TF045`) for non-finite values, bad normals, winding mismatches, degenerate triangles, budget overflow, scale problems, missing UVs and more — each with a `fix:` hint. `inspect` reads all five formats back; `compare` and `--against` catch regressions.
 - **Built for agents.** Terse output, compact `--json`, a stdio **MCP server** with 8 tools, **8 focused skills** for Claude Code / Codex / OpenCode, `new` templates, a one-command `quick` loop, and a gated lessons loop (add → eval → human approves → versioned).
 - **Tiny single binary.** ~3 MB executable with no Node needed, built from embedded QuickJS 2025-09-13 + a small portable C host. Outputs are byte-identical to Node source, checked by a 14-part parity suite.
-- **General purpose.** Ships are just the proof: `examples/` has a garden bench and a storm lantern. Props, furniture, vehicles, characters, architecture — if you can describe it procedurally, build it.
+- **General purpose.** Ships are just the proof: `examples/` has a garden bench, a storm lantern and a 92-part wedge supercar. Props, furniture, vehicles, characters, architecture — if you can describe it procedurally, build it.
 
 ## Gallery
 
@@ -106,6 +106,10 @@ My asset: <describe what you want>
 <p align="center">
   <img src="docs/media/lantern.png" width="520" alt="Storm lantern render from examples/lantern.ts">
   <br><sub><code>lantern.png</code> — storm lantern, <code>examples/lantern.ts</code></sub>
+</p>
+<p align="center">
+  <img src="docs/media/car.png" width="520" alt="Orange wedge supercar render from examples/lambo_gt.ts">
+  <br><sub><code>car.png</code> — wedge supercar, <code>examples/lambo_gt.ts</code></sub>
 </p>
 
 ## CLI at a glance

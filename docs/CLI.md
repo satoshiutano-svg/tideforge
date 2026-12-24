@@ -187,6 +187,7 @@ skills/            8 focused agent skills (front door skills/tideforge/SKILL.md)
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
 examples/lantern.ts        small prop with emissive glass, textures and camera presets
 examples/garden_bench.ts   furniture with merged slats + iron frame
+examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass canopy, merged wheels
 docs/CLI.md        this file
 docs/API.md        recipe API reference
 docs/media/        README renders (turntable GIF, views, hero, turnaround, diagnostics, gallery)
