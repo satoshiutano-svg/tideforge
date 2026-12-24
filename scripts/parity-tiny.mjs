@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Node <-> tiny binary parity suite. Build first with `npm run binary`, then:
 //   node scripts/parity-tiny.mjs [--bin path] [--gates] [--keep]
-// Checks identical outputs (GLB/manifest/formats byte-identical, preview PNGs
-// pixel-identical), CLI commands, spawned preview workers and MCP over stdio.
+// Checks identical outputs (GLB/manifest/formats byte-identical on Linux/macOS, tight
+// numeric tolerance on Windows where UCRT and V8 libm differ in the last float bit;
+// preview PNGs pixel-identical), CLI commands, spawned preview workers and MCP over stdio.
 // --gates also enforces the Phase F speed gates (check <=1s, build <=2s, view <=5s).
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -76,8 +78,9 @@ function expect(cond, message) {
 }
 
 function normText(s) {
-  // Windows: Node prints native backslash paths, the tiny binary prints '/'-normalized paths.
-  return IS_WIN ? String(s).replace(/\\/g, "/") : String(s);
+  // Windows: Node prints native backslash paths (JSON-escaped as \\) and the tiny binary
+  // prints '/'-normalized paths; collapse both to single '/' separators for comparison.
+  return IS_WIN ? String(s).replace(/\\/g, "/").replace(/\/{2,}/g, "/") : String(s);
 }
 
 function sameText(a, b, label) {
@@ -88,11 +91,262 @@ function sameText(a, b, label) {
   throw new Error(`${label} differ at char ${i}: node=${JSON.stringify(a.slice(Math.max(0, i - 30), i + 60))} tiny=${JSON.stringify(b.slice(Math.max(0, i - 30), i + 60))}`);
 }
 
+const FLOAT_REL = 1e-5;
+const FLOAT_ABS = 1e-6;
+const JSON_REL = 1e-6;
+const JSON_ABS = 1e-9;
+const COMP_SIZE = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const COMP_COUNT = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
+
+function closeNum(a, b, rel = FLOAT_REL, abs = FLOAT_ABS) {
+  if (Object.is(a, b)) return true;
+  if (Number.isNaN(a) && Number.isNaN(b)) return true;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+  return Math.abs(a - b) <= Math.max(abs, rel * Math.max(Math.abs(a), Math.abs(b)));
+}
+
+function jsonDiff(a, b, where = "$", rel = JSON_REL, abs = JSON_ABS) {
+  if (typeof a === "number" && typeof b === "number") {
+    if (Number.isInteger(a) && Number.isInteger(b)) return a === b ? null : `${where}: ${a} vs ${b}`;
+    return closeNum(a, b, rel, abs) ? null : `${where}: ${a} vs ${b}`;
+  }
+  if (a === b) return null;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return `${where}: length ${a.length} vs ${b.length}`;
+    for (let i = 0; i < a.length; i++) {
+      const d = jsonDiff(a[i], b[i], `${where}[${i}]`, rel, abs);
+      if (d) return d;
+    }
+    return null;
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ka = Object.keys(a).sort();
+    const kb = Object.keys(b).sort();
+    if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return `${where}: keys differ (${ka.join(",")} vs ${kb.join(",")})`;
+    for (const k of ka) {
+      const d = jsonDiff(a[k], b[k], `${where}.${k}`, rel, abs);
+      if (d) return d;
+    }
+    return null;
+  }
+  return `${where}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`;
+}
+
+// Windows (MinGW/UCRT) and V8 use different libm trig/pow implementations: math results can
+// differ in the last float bit. On Linux/macOS the outputs are byte-identical; on Windows
+// compare JSON numbers and float32 payloads with a small tolerance, all other bytes exact.
+function sameGltfBin(doc, a, b, label) {
+  if (a.length !== b.length) throw new Error(`${label}: binary buffers differ in size (${a.length} vs ${b.length})`);
+  const da = new DataView(a.buffer, a.byteOffset, a.byteLength);
+  const db = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const covered = new Uint8Array(a.length);
+  let floatDiffs = 0;
+  let maxRel = 0;
+  for (const acc of doc.accessors ?? []) {
+    if (acc.bufferView === undefined) continue;
+    const view = doc.bufferViews[acc.bufferView];
+    const size = COMP_SIZE[acc.componentType];
+    const ncomp = COMP_COUNT[acc.type];
+    const start = (view.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+    const stride = view.byteStride ?? ncomp * size;
+    for (let e = 0; e < (acc.count ?? 0); e++) {
+      for (let c = 0; c < ncomp; c++) {
+        const off = start + e * stride + c * size;
+        for (let k = 0; k < size; k++) covered[off + k] = 1;
+        if (acc.componentType === 5126) {
+          const va = da.getFloat32(off, true);
+          const vb = db.getFloat32(off, true);
+          if (!closeNum(va, vb)) throw new Error(`${label}: float differs at ${acc.type} element ${e} comp ${c}: ${va} vs ${vb}`);
+          if (!Object.is(va, vb)) {
+            floatDiffs++;
+            maxRel = Math.max(maxRel, Math.abs(va - vb) / Math.max(FLOAT_ABS, Math.abs(va), Math.abs(vb)));
+          }
+        } else {
+          for (let k = 0; k < size; k++) {
+            if (a[off + k] !== b[off + k]) throw new Error(`${label}: integer accessor byte differs at offset ${off + k}`);
+          }
+        }
+      }
+    }
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (!covered[i] && a[i] !== b[i]) throw new Error(`${label}: non-mesh byte differs at offset ${i} (${a[i]} vs ${b[i]})`);
+  }
+  return floatDiffs ? `${floatDiffs} floats differ ≤${(maxRel * 100).toPrecision(2)}%` : "exact";
+}
+
+function parseGlb(buf) {
+  if (buf.length < 20 || buf.toString("ascii", 0, 4) !== "glTF") throw new Error("not a GLB");
+  if (buf.readUInt32LE(8) !== buf.length) throw new Error("GLB header length mismatch");
+  let pos = 12;
+  let json = null;
+  let bin = null;
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32LE(pos);
+    const type = buf.toString("ascii", pos + 4, pos + 8);
+    const body = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === "JSON") json = JSON.parse(body.toString("utf8"));
+    else if (type === "BIN\0") bin = body;
+    pos += 8 + len;
+  }
+  if (!json || !bin) throw new Error("GLB missing JSON or BIN chunk");
+  return { json, bin };
+}
+
+function sameGlbTol(fileA, fileB, label) {
+  const ga = parseGlb(fs.readFileSync(fileA));
+  const gb = parseGlb(fs.readFileSync(fileB));
+  const d = jsonDiff(ga.json, gb.json, `${label}.json`);
+  if (d) throw new Error(d);
+  return `${label} tolerant match (${sameGltfBin(ga.json, ga.bin, gb.bin, label)})`;
+}
+
+function sameGltfTol(fileA, fileB, label) {
+  const ja = JSON.parse(fs.readFileSync(fileA, "utf8"));
+  const jb = JSON.parse(fs.readFileSync(fileB, "utf8"));
+  const d = jsonDiff(ja, jb, `${label}.json`);
+  if (d) throw new Error(d);
+  let detail = "json";
+  const uri = ja.buffers?.[0]?.uri;
+  if (uri) {
+    const ba = fs.readFileSync(path.join(path.dirname(fileA), uri));
+    const bb = fs.readFileSync(path.join(path.dirname(fileB), jb.buffers[0].uri));
+    detail += " + " + sameGltfBin(ja, ba, bb, `${label}:${uri}`);
+  }
+  return `${label} tolerant match (${detail})`;
+}
+
+function sameStlTol(fileA, fileB, label) {
+  const a = fs.readFileSync(fileA);
+  const b = fs.readFileSync(fileB);
+  if (a.length !== b.length) throw new Error(`${label}: sizes differ (${a.length} vs ${b.length})`);
+  if (!a.subarray(0, 80).equals(b.subarray(0, 80))) throw new Error(`${label}: header differs`);
+  const n = a.readUInt32LE(80);
+  if (n !== b.readUInt32LE(80)) throw new Error(`${label}: triangle count differs`);
+  let floatDiffs = 0;
+  for (let t = 0; t < n; t++) {
+    const off = 84 + t * 50;
+    for (let k = 0; k < 12; k++) {
+      const o = off + k * 4;
+      const va = a.readFloatLE(o);
+      const vb = b.readFloatLE(o);
+      if (!closeNum(va, vb)) throw new Error(`${label}: float differs at triangle ${t}: ${va} vs ${vb}`);
+      if (!Object.is(va, vb)) floatDiffs++;
+    }
+    if (a.readUInt16LE(off + 48) !== b.readUInt16LE(off + 48)) throw new Error(`${label}: attribute differs at triangle ${t}`);
+  }
+  return `${label} tolerant match (${floatDiffs ? floatDiffs + " floats differ" : "exact"})`;
+}
+
+function samePlyTol(fileA, fileB, label) {
+  const a = fs.readFileSync(fileA);
+  const b = fs.readFileSync(fileB);
+  const marker = Buffer.from("end_header\n");
+  const ha = a.indexOf(marker);
+  const hb = b.indexOf(marker);
+  if (ha < 0 || hb < 0) throw new Error(`${label}: missing header end`);
+  if (!a.subarray(0, ha + marker.length).equals(b.subarray(0, hb + marker.length))) throw new Error(`${label}: header differs`);
+  const header = a.subarray(0, ha).toString("utf8");
+  const vCount = Number((/element vertex (\d+)/.exec(header) ?? [])[1] ?? 0);
+  const fCount = Number((/element face (\d+)/.exec(header) ?? [])[1] ?? 0);
+  let oa = ha + marker.length;
+  let ob = hb + marker.length;
+  let floatDiffs = 0;
+  for (let v = 0; v < vCount; v++) {
+    for (let k = 0; k < 6; k++) {
+      const va = a.readFloatLE(oa + k * 4);
+      const vb = b.readFloatLE(ob + k * 4);
+      if (!closeNum(va, vb)) throw new Error(`${label}: vertex float differs at ${v}: ${va} vs ${vb}`);
+      if (!Object.is(va, vb)) floatDiffs++;
+    }
+    for (let k = 24; k < 28; k++) {
+      if (Math.abs(a[oa + k] - b[ob + k]) > 1) throw new Error(`${label}: vertex color differs at ${v}`);
+    }
+    oa += 28;
+    ob += 28;
+  }
+  for (let f = 0; f < fCount; f++) {
+    if (!a.subarray(oa, oa + 13).equals(b.subarray(ob, ob + 13))) throw new Error(`${label}: face differs at ${f}`);
+    oa += 13;
+    ob += 13;
+  }
+  if (oa !== a.length || ob !== b.length) throw new Error(`${label}: trailing bytes differ`);
+  return `${label} tolerant match (${floatDiffs ? floatDiffs + " floats differ" : "exact"})`;
+}
+
+function sameTextTol(fileA, fileB, label) {
+  const la = fs.readFileSync(fileA, "utf8").split("\n");
+  const lb = fs.readFileSync(fileB, "utf8").split("\n");
+  if (la.length !== lb.length) throw new Error(`${label}: line count ${la.length} vs ${lb.length}`);
+  let diffs = 0;
+  for (let i = 0; i < la.length; i++) {
+    if (la[i] === lb[i]) continue;
+    const ta = la[i].trim().split(/\s+/);
+    const tb = lb[i].trim().split(/\s+/);
+    if (ta.length !== tb.length) throw new Error(`${label}: line ${i + 1} token count differs`);
+    for (let k = 0; k < ta.length; k++) {
+      if (ta[k] === tb[k]) continue;
+      const na = Number(ta[k]);
+      const nb = Number(tb[k]);
+      if (!(ta[k] !== "" && tb[k] !== "" && Number.isFinite(na) && Number.isFinite(nb) && closeNum(na, nb, 1e-4, 1e-4))) {
+        throw new Error(`${label}: line ${i + 1} token ${k} differs (${ta[k]} vs ${tb[k]})`);
+      }
+      diffs++;
+    }
+  }
+  return `${label} tolerant match (${diffs ? diffs + " numbers differ" : "exact"})`;
+}
+
 function sameFile(fileA, fileB) {
   const a = fs.readFileSync(fileA);
   const b = fs.readFileSync(fileB);
-  if (!a.equals(b)) throw new Error(`${path.basename(fileA)} differs (${a.length} vs ${b.length} bytes)`);
-  return `${path.basename(fileA)} ${a.length}B`;
+  const label = path.basename(fileA);
+  const ext = path.extname(fileA).toLowerCase();
+  if (ext === ".gltf") {
+    const uri = JSON.parse(a.toString("utf8")).buffers?.[0]?.uri;
+    if (uri) {
+      const binA = fs.readFileSync(path.join(path.dirname(fileA), uri));
+      const binB = fs.readFileSync(path.join(path.dirname(fileB), uri));
+      if (a.equals(b) && binA.equals(binB)) return `${label} + ${uri} ${a.length + binA.length}B`;
+      if (!IS_WIN) throw new Error(binA.equals(binB) ? `${label} differs (${a.length} vs ${b.length} bytes)` : `${uri} differs (${binA.length} vs ${binB.length} bytes)`);
+      return sameGltfTol(fileA, fileB, label);
+    }
+  }
+  if (a.equals(b)) return `${label} ${a.length}B`;
+  if (IS_WIN) {
+    if (label === "manifest.json") {
+      const glb = JSON.parse(a.toString("utf8")).files?.glb ?? "";
+      return sameManifest(path.dirname(fileA), path.dirname(fileB), glb);
+    }
+    if (ext === ".glb") return sameGlbTol(fileA, fileB, label);
+    if (ext === ".gltf") return sameGltfTol(fileA, fileB, label);
+    if (ext === ".stl") return sameStlTol(fileA, fileB, label);
+    if (ext === ".ply") return samePlyTol(fileA, fileB, label);
+    if (ext === ".obj" || ext === ".mtl") return sameTextTol(fileA, fileB, label);
+  }
+  throw new Error(`${label} differs (${a.length} vs ${b.length} bytes)`);
+}
+
+function sameManifest(dirA, dirB, glbName) {
+  const fileA = path.join(dirA, "manifest.json");
+  const fileB = path.join(dirB, "manifest.json");
+  const a = fs.readFileSync(fileA);
+  const b = fs.readFileSync(fileB);
+  if (a.equals(b)) return `manifest.json ${a.length}B`;
+  if (!IS_WIN) throw new Error(`manifest.json differs (${a.length} vs ${b.length} bytes)`);
+  const ma = JSON.parse(a.toString("utf8"));
+  const mb = JSON.parse(b.toString("utf8"));
+  for (const [m, dir, side] of [[ma, dirA, "node"], [mb, dirB, "tiny"]]) {
+    if (!glbName) { delete m.sha256; continue; }
+    if (typeof m.sha256 === "string") {
+      const actual = createHash("sha256").update(fs.readFileSync(path.join(dir, glbName))).digest("hex");
+      if (m.sha256 !== actual) throw new Error(`${side} manifest sha256 does not match its ${glbName}`);
+      m.sha256 = "<glb-sha256>";
+    }
+  }
+  const d = jsonDiff(ma, mb, "manifest.json");
+  if (d) throw new Error(d);
+  return "manifest.json tolerant match (sha256 tracks its own GLB)";
 }
 
 function pngRaw(buf) {

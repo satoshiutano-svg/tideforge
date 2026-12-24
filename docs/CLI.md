@@ -152,7 +152,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 - runs all commands (`new/quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
 - loads external TypeScript recipes with its own TS type stripper for the recipe subset (Node source uses `module.stripTypeScriptTypes`);
 - spawns parallel preview/tile workers by re-executing itself, and speaks MCP over stdio;
-- produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output and pixel-identical previews to Node source (checked by `npm run parity`).
+- produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output on Linux/macOS (tight float tolerance on Windows) and pixel-identical previews to Node source (checked by `npm run parity`).
 
 Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four.
 
@@ -226,6 +226,6 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 - The renderer is a CPU rasterizer (no PBR image-based lighting, no runtime lights beyond the fixed studio rig, no shadows across transparent parts); previews are for validation and presentation, not offline film rendering.
 - Procedural textures are tileable greyscale patterns chosen by name; recipes cannot upload arbitrary image files.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
-- Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats in the parity suite; preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
+- Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux/macOS (Windows: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
 - Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet.
 - The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI.

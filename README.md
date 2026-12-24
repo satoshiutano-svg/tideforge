@@ -93,7 +93,7 @@ My asset: <describe what you want>
 - **Previews that look good on a CPU.** Z-buffered rasterizer with ACES tone mapping, supersampling, SSAO, soft studio shadows, environment reflections for metals, mipmapped textures, and a default **2K four-angle `views.png`**. `view` renders any angle or recipe camera preset; `--preview all` adds a hero shot, a labelled 6-view turnaround and a 2×2 diagnostic sheet.
 - **Gremlins, not generic errors.** Stable codes (`TF001`–`TF045`) for non-finite values, bad normals, winding mismatches, degenerate triangles, budget overflow, scale problems, missing UVs and more — each with a `fix:` hint. `inspect` reads all five formats back; `compare` and `--against` catch regressions.
 - **Built for agents.** Terse output, compact `--json`, a stdio **MCP server** with 8 tools, **8 focused skills** for Claude Code / Codex / OpenCode, `new` templates, a one-command `quick` loop, and a gated lessons loop.
-- **Tiny single binary.** ~3 MB executable with no Node needed (embedded QuickJS + small portable C host). Outputs are byte-identical to Node source, checked by a 14-part parity suite.
+- **Tiny single binary.** ~3 MB executable with no Node needed (embedded QuickJS + small portable C host). Outputs match Node source (byte-identical on Linux/macOS), checked by a 14-part parity suite.
 - **General purpose.** Ships are just the proof: `examples/` has a garden bench, a storm lantern and a 92-part wedge supercar.
 
 ## CLI at a glance
@@ -173,14 +173,14 @@ npm run binary                   # → dist/tideforge (~3 MB; needs Bun 1.4+ and
 npm run parity -- --gates        # 14 Node ↔ tiny parity checks + size/speed gates
 ```
 
-The tiny binary (`scripts/build-tiny.mjs`) bundles `src/cli.ts` once with Bun, then embeds it in vendored QuickJS (`native/quickjs/`, MIT) together with `native/prelude.js` and `native/host.c` (portable POSIX + Win32 host). `scripts/parity-tiny.mjs` checks byte-identical GLB/glTF/OBJ/STL/PLY + manifest output, pixel-identical previews, parallel preview workers, MCP over stdio, templates, and CLI behavior against Node source.
+The tiny binary (`scripts/build-tiny.mjs`) bundles `src/cli.ts` once with Bun, then embeds it in vendored QuickJS (`native/quickjs/`, MIT) together with `native/prelude.js` and `native/host.c` (portable POSIX + Win32 host). `scripts/parity-tiny.mjs` checks GLB/glTF/OBJ/STL/PLY + manifest output, pixel-identical previews, parallel preview workers, MCP over stdio, templates, and CLI behavior against Node source (byte-identical on Linux/macOS; on Windows UCRT vs V8 math can differ in the last float bit, so mesh numbers use a tight tolerance and everything else stays exact).
 
 ## Honest limits
 
 - The renderer is a CPU rasterizer (fixed studio rig, no PBR image-based lighting, no shadows across transparent parts): previews are for validation and presentation, not offline film rendering.
 - Procedural textures are tileable greyscale patterns chosen by name (`wood`, `metal`, `fabric`, `stone`, `checker`); recipes cannot upload arbitrary image files.
 - Single-file recipes only: no relative imports inside recipes, to keep the binary loader simple and deterministic.
-- Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats; preview PNGs are pixel-identical (compressed PNG bytes can differ: Node zlib vs system zlib).
+- Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux/macOS; on Windows the C runtime and V8 math libraries differ in the last float bit, so mesh floats match within a 1e-5 relative tolerance. Preview PNGs are pixel-identical (compressed PNG bytes can differ: Node zlib vs system zlib).
 - Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release.
 - The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel worker processes. macOS universal and Windows x64 builds are produced and parity-checked in CI.
 
