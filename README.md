@@ -36,15 +36,17 @@ recipe.ts  ->  asset.glb + manifest.json                      (default, ~0.2s, o
 - **Software previews that look good.** Z-buffered rasterizer with ACES tone mapping, supersampling, screen-space ambient occlusion, soft studio shadows, Fresnel/environment reflections for metals, mipmapped procedural wood/metal/fabric/stone/checker textures, a default **2K four-angle `views.png`** (four 1K orbit renders in a 2×2 grid), arbitrary-angle `tideforge view` renders, a labelled 6-view turnaround sheet with an embedded typeface, and a 2×2 diagnostic sheet (wireframe / normals / albedo / UV checker). Plus compact ASCII for terminals.
 - **Gremlins, not generic errors.** Stable codes (`TF001`–`TF045`) for non-finite values, bad normals, winding mismatches, degenerate triangles, budget overflow, tiny/huge/flat scales, missing UVs, alpha-material caveats, etc. — each with a `fix:` hint.
 - **General purpose.** Ships are one proof; `examples/` includes a garden bench and a storm lantern. Furniture, props, architecture, vehicles, kit-bash parts — if you can describe it procedurally, build it. Phase A–E plan for cameras, animation, rigging and explorable spaces: [`ROADMAP.md`](ROADMAP.md).
-- **Agent-native.** Terse default CLI output, compact `--json`, a stdio **MCP server**, a short installable **skill** for Claude Code / Codex / OpenCode, and a **gated lessons loop** (add candidate → eval → user approves → versioned, reversible).
+- **Agent-native.** Terse default CLI output, compact `--json`, a stdio **MCP server**, **8 focused installable skills** for Claude Code / Codex / OpenCode, a `tideforge new` template starter, a one-command `tideforge quick` loop, and a **gated lessons loop** (add candidate → eval → user approves → versioned, reversible).
 - **Self-contained recipes.** Recipes only `import ... from "tideforge"` and work identically from source or inside the single binary.
-- **For coding agents:** `AGENTS.md` has the rules, `skills/tideforge/SKILL.md` is the canonical compact skill, and `TEST_PROMPTS.md` has six copy-paste test prompts.
+- **For coding agents:** `AGENTS.md` has the rules, `skills/` holds the 8 skills (front door `skills/tideforge/SKILL.md`, reference ritual `tideforge-reference`), [`BLUEPRINT.md`](BLUEPRINT.md) maps the system, and `TEST_PROMPTS.md` has copy-paste test prompts.
 
 ## Quick start
 
 Source (Node >= 22.18; native TypeScript type stripping):
 
 ```bash
+node src/cli.ts new crate --template prop              # → recipes/crate.ts (5 templates)
+node src/cli.ts quick recipes/crate.ts                 # check + GLB + fast 1K views.png + inspect
 node src/cli.ts check recipes/sloop_hull.ts
 node src/cli.ts build recipes/sloop_hull.ts
 # ok sloop_hull 6354t 6042v 316.8KB 0.16s → out/sloop_hull/sloop_hull.glb
@@ -66,16 +68,22 @@ env -i PATH=/usr/bin:/bin HOME=/tmp ./dist/tideforge inspect out/sloop_hull/sloo
 ## CLI
 
 ```
+tideforge new <name> [--template T] [--out DIR]  Starter recipe (prop|furniture|vehicle|building|character)
+tideforge quick <recipe.ts> [options]        Check + GLB + fast 1K views.png + inspect, terse with next: hint
 tideforge build <recipe.ts...> [options]     Build asset(s). Default writes GLB + manifest.json only.
 tideforge view <recipe.ts> [options]         Render one angle or a recipe camera preset to PNG
 tideforge check <recipe.ts...> [--json]      Compile + validate, write nothing
 tideforge inspect <file...> [--json] [--ascii]  Diagnose .glb .gltf .obj .stl .ply
 tideforge compare <before> <after> [--json]  Diff two builds (dir or manifest.json); exit 1 on regression
 tideforge mcp                                Start stdio MCP server
-tideforge skill [--install]                  Print or install the compact agent skill
+tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
 tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
 tideforge --help | --version
 ```
+
+`new` options: `--template prop|furniture|vehicle|building|character` (default `prop`), `--out DIR` (default `recipes/`). The name must match `[a-zA-Z0-9][a-zA-Z0-9_-]*`; an existing file is never overwritten (exit 1); an unknown template exits 2. Output is one line: `ok created recipes/<name>.ts (<template> template) → next: tideforge quick recipes/<name>.ts`.
+
+`quick` options: `--out DIR` (default `out/<name>`), `--against PATH` (regression check), `--json`, `-q`. It compiles, writes the GLB + manifest, renders the fast 1024² four-angle `views.png` and inspects the written GLB, printing three terse lines: `ok <name> Nt Nv KB Np Nm Ns → dir`, `out <glb> + <views.png> (1024px fast)`, `next: …`. On a check/regression failure it prints the gremlin lines plus `next: fix TFxxx …` and exits 1; usage/IO errors exit 2. `--json` returns one compact object (`ok, name, out, files, stats, bounds, gremlins, comparison?, next, ms`).
 
 Build options:
 
@@ -149,8 +157,8 @@ export default defineAsset({
 - **Nodes**: `group(name, children, transform?)`, `part(name, geometry, materialKey | MaterialSpec, transform?)`, `at(node, transform)`, `place(node, transform)`. Transforms accept `{ pos, rot, scale, quat }` (radians, Y-up, meters). Names must be unique across groups/parts.
 - **Materials**: `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture? }`. Textures: `"wood" | "metal" | "fabric" | "stone" | "checker"` — tileable procedural PNGs embedded in glTF/GLB with auto-generated `TEXCOORD_0` UVs (box-projected, 0.5 tiles/m) and drawn in previews.
 - **Views / cameras**: `views: { name: { eye: [x,y,z], target: [x,y,z], fov? } }` — world-space camera presets (eye ≠ target, `fov` 1–179, default 45). Listed in `manifest.views`, exported as glTF `cameras` + scene nodes `view_<name>` (validated by `inspect`), and rendered by `tideforge view --camera <name>` → `view_<name>.png`.
-- **Budget**: default 12,000 tris / 400,000 GLB bytes / 120 parts; add `maxDimension` to cap size.
-- Full compact reference: `tideforge skill`, or MCP tool `tideforge_api`.
+- **Budget**: code default 40,000 tris / 2,000,000 GLB bytes / 400 parts; set an explicit tighter `budget` in every recipe (the 5 templates use 6–12k tris / 250–400 KB) and add `maxDimension` to cap size.
+- Full reference: the `tideforge-recipe`, `tideforge-materials` and `tideforge-reference` skills (`tideforge skill <name>`), or MCP tool `tideforge_api`.
 
 ## Previews and diagnostics
 
@@ -164,6 +172,8 @@ export default defineAsset({
 - `tideforge view recipe.ts --azimuth 120 --elevation 30 --mode wireframe` — one arbitrary-angle PNG (or a comma list of azimuths) without a full build; `--camera NAME` renders a recipe `views` preset; `--mode` also takes `beauty`, `normals`, `albedo`, `uv`, `clay`.
 - `--ascii` — compact shaded ASCII preview (64 columns default, 48 with `--fast`).
 
+`tideforge quick` renders this sheet in fast 1K mode (1024²) together with the GLB and inspect in one command. `view` renders any single angle or recipe camera preset without a full build.
+
 Previews render in parallel worker processes: whole-image workers for hero/sheet/diagnostics, and four hidden `__views_tile` workers whose raw RGBA tiles are composed into `views.png` in the parent (`--preview all` costs roughly the slowest image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Textures are sampled through cached procedural mip chains (256 → 32), SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
 
 `inspect` works on every supported format: GLB, glTF (+ external `.bin` or data URI), OBJ (+ `.mtl`), binary/ASCII STL, binary/ASCII PLY. It checks container structure, accessors, node graph, indices, normals, winding, degenerates, bounds and budgets, and reports materials, top parts, sha256 and optional ASCII.
@@ -173,9 +183,27 @@ Stable gremlin codes: `TF001` non-finite · `TF002` empty geometry · `TF003` ba
 ## Agent-native workflow
 
 ```bash
-tideforge skill --install          # writes SKILL.md for Claude Code, Codex, OpenCode user skill dirs
-# or copy skills/tideforge/SKILL.md into your project's .agents/skills/tideforge/
+tideforge skill                     # list the 8 focused skills (name, description, line count)
+tideforge skill tideforge-reference # print one skill (front door: tideforge)
+tideforge skill --install           # write all 8 skills for Claude Code, Codex, OpenCode user skill dirs
+tideforge skill --install tideforge tideforge-reference   # install only selected skills
+# or copy skills/<name>/SKILL.md into your project's .agents/skills/<name>/
 ```
+
+The 8 skills live in `skills/<name>/SKILL.md`, are embedded byte-identically in the CLI/binary (`src/skills-data.ts`, regenerated with `npm run skills:sync`), and are enforced by tests:
+
+| Skill | Use when |
+| --- | --- |
+| `tideforge` | Front door / router: fast path, hard rules, command sheet, skill map |
+| `tideforge-reference` | Look-before-you-model ritual: fetch 3–6 real web images, view them all, write the reference block, reduce to 3–6 primitives, compare renders back |
+| `tideforge-recipe` | Writing/editing a recipe: API one-pager, shape patterns, clean-geometry rules |
+| `tideforge-materials` | Picking colors/roughness/metallic/textures; copy-paste PBR palette presets |
+| `tideforge-look` | Reading `views.png`, choosing `view` angles/modes, camera presets, stop rule |
+| `tideforge-debug` | Any `TFxxx` gremlin → cause → fix, budget cuts, winding/normals, 3-strike rule |
+| `tideforge-workflow` | Command loop, token discipline, finish checklist, report template |
+| `tideforge-mcp` | MCP config snippets, tool map, compact call order |
+
+Typical agent loop: load `tideforge` + the needed skill → fetch and view 3–6 reference images → `tideforge new <name> --template <t>` → edit the recipe → `tideforge quick recipes/<name>.ts` → open `views.png`, compare with the references, fix the biggest mismatch (≤3 passes) → report honestly.
 
 MCP server (stdio, newline-delimited JSON-RPC 2.0, zero dependencies):
 
@@ -191,9 +219,9 @@ command = "tideforge"
 args = ["mcp"]
 ```
 
-Tools: `tideforge_build`, `tideforge_view`, `tideforge_check`, `tideforge_inspect`, `tideforge_compare`, `tideforge_api`, `tideforge_lessons`. Results are compact JSON (stats/files/gremlins/ASCII on request) so agents don't burn context on full manifests. Approval of lessons is intentionally **not** exposed over MCP — only a human runs `tideforge learn approve`.
+Tools: `tideforge_skill` (list the 8 skills or fetch one), `tideforge_build`, `tideforge_view`, `tideforge_check`, `tideforge_inspect`, `tideforge_compare`, `tideforge_api`, `tideforge_lessons`. Results are compact JSON (stats/files/gremlins/ASCII on request) so agents don't burn context on full manifests. Approval of lessons is intentionally **not** exposed over MCP — only a human runs `tideforge learn approve`.
 
-Token-saving loop: `build recipe.ts --ascii` or `--json` → read one-line stats + gremlins with `fix:` hints → fix geometry/budgets before rendering → ask for eyes only when needed (`--preview` = 2K `views.png`, `--fast` = 1K; `view` for a single angle or recipe camera preset) → `--against prevDir` before changing an approved asset.
+Token-saving loop: `tideforge new` → `tideforge quick recipe.ts` (3 lines + `next:` hint) → fix gremlins from their `fix:` hints → open the one `views.png` → `tideforge view` only for a close-up or another angle → `--against prevDir` before changing an approved asset.
 
 ### Gated lessons loop
 
@@ -211,7 +239,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 `node scripts/build-binary.mjs` (uses Bun 1.4 `build --compile`, output `dist/tideforge`, ~105 MB) produces one executable that:
 
-- runs all commands (`build/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
+- runs all commands (`new/quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
 - loads external TypeScript recipes via `Bun.Transpiler` (Node source uses `module.stripTypeScriptTypes`);
 - still reads/writes ordinary files in the current working directory.
 
@@ -220,7 +248,9 @@ Verified with `env -i PATH=/usr/bin:/bin HOME=/tmp/opencode/tf-cleanhome ./dist/
 ## Project layout
 
 ```
-ROADMAP.md         general asset-builder plan: Phases A-E across props, furniture, vehicles, characters, architecture, environments
+ROADMAP.md         general asset-builder plan: Phases A–F across props, furniture, vehicles, characters, architecture, environments, tiny binary
+BLUEPRINT.md       living system map (skills, CLI, MCP tools, modules) — tests enforce drift
+skills/            8 focused agent skills (front door skills/tideforge/SKILL.md), embedded byte-identically in src/skills-data.ts
 src/core.ts        math, color, textures, materials, scene DSL, compiler, camera presets, quatLookAt
 src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, flat/merge helpers
 src/formats.ts     GLB/glTF(+embedded PNG textures + cameras), OBJ/MTL, STL, PLY, format readers
@@ -228,20 +258,23 @@ src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snaps
 src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
 src/build.ts       binary-ready recipe loader, build pipeline, parallel preview workers, manifest/report, check, custom views
-src/cli.ts         terse CLI (build, view, check, inspect, compare, mcp, skill, learn)
-src/mcp.ts         embedded skill text, installer, stdio MCP server
+src/cli.ts         terse CLI (new, quick, build, view, check, inspect, compare, mcp, skill, learn)
+src/mcp.ts         skill catalog/installer, stdio MCP server, API reference
+src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm run skills:sync)
+src/templates.ts   starter recipes for tideforge new (prop, furniture, vehicle, building, character)
 src/learn.ts       gated lesson store, eval suite, versioned approve/revert
 src/index.ts       public API surface (recipes import from "tideforge")
-scripts/build-binary.mjs   single-executable builder
+scripts/build-binary.mjs   single-executable builder (Bun)
+scripts/build-npm.mjs      npm package bundler
+scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
 examples/lantern.ts        small prop with emissive glass, textures and camera presets
 examples/garden_bench.ts   furniture with merged slats + iron frame
-skills/tideforge/SKILL.md  canonical compact agent skill (byte-identical to embedded text)
 docs/media/                README renders (turntable GIF, views, hero, turnaround, diagnostics, gallery)
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag
-tests/agent.test.ts        learn gating, skill install, MCP protocol, CLI end-to-end (previews, view)
+tests/agent.test.ts        skills/drift guards, templates/new, quick, MCP, CLI, learn gating
 tests/cpp/ + tests/integration/   C++ GltfLoader compatibility harness
 ```
 
@@ -251,9 +284,11 @@ Requires Node >= 22.18 (CI runs 22.18, 24 and 26):
 
 ```bash
 node --test tests/*.test.ts
-# tests 53 · pass 53 · fail 0 (~12s)
+# tests 59 · pass 59 · fail 0 (~30s)
+npm run skills:sync                         # after editing any skills/<name>/SKILL.md
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
+node src/cli.ts quick examples/lantern.ts
 node src/cli.ts view examples/lantern.ts --camera closeup
 node src/cli.ts inspect out/sloop_hull/sloop_hull.glb
 
@@ -261,7 +296,7 @@ bash tests/integration/verify-in-isla-loader.sh
 # PASS (C++ GltfLoader reads 6042 vertices, 6354 triangles, 72 primitives, 85 nodes, 12 materials)
 ```
 
-Measured on the single binary (clean `env -i`): default sloop build (GLB + manifest) ~0.3s wall (~0.16s build); bare `--preview` 2K four-angle `views.png` ~3.2s wall (`--fast` 1K ~1.6s); full all-formats + views/hero/sheet/diag + report ~4.7s wall (parallel previews); single 1K `view` ~1.3s; binary build ~0.7s; binary size 104.6 MB. Example gallery below — rendered by the same preview pipeline:
+Measured on the single binary (clean `env -i`): default sloop build (GLB + manifest) ~0.3s wall (~0.16s build); bare `--preview` 2K four-angle `views.png` ~3.2s wall (`--fast` 1K ~1.6s); full all-formats + views/hero/sheet/diag + report ~4.7s wall (parallel previews); single 1K `view` ~1.3s; `quick` (Node source, 1K views + inspect) ~3s; binary build ~0.7s; binary size 104.6 MB. Example gallery below — rendered by the same preview pipeline:
 
 | Garden bench — `examples/garden_bench.ts` | Storm lantern — `examples/lantern.ts` |
 | --- | --- |
@@ -274,10 +309,11 @@ Measured on the single binary (clean `env -i`): default sloop build (GLB + manif
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime; Node and Bun zlib can compress embedded PNGs slightly differently, so cross-runtime GLB hashes may differ by a few hundred bytes while geometry/stats match.
 - Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are planned in [ROADMAP.md](ROADMAP.md) (Phases B–D); adaptive tessellation and Draco/KTX2 compression are not planned yet.
+- The current single binary is ~105 MB because it embeds the Bun runtime; Phase F in [ROADMAP.md](ROADMAP.md) targets a tiny self-contained binary with a ≤20 MB hard gate (QuickJS + native shims). Docs mean the binary as it exists today.
 
 ## Roadmap
 
-The general asset-builder plan (props, furniture, vehicles, characters, architecture, environments) lives in [`ROADMAP.md`](ROADMAP.md): Phase A (default four-angle 2K previews, `view` angles, camera presets) is this release; Phases B–E cover kinematic animation, skeletal rigging/skinning, explorable spaces, and field-ready docs/validation/release.
+The general asset-builder plan (props, furniture, vehicles, characters, architecture, environments) lives in [`ROADMAP.md`](ROADMAP.md). Phase A (default four-angle 2K previews, `view` angles, camera presets) and Phase A2 (8 focused skills, reference ritual, `new` templates, `quick` loop, skill MCP tool) are shipped; Phases B–E cover kinematic animation, skeletal rigging/skinning, explorable spaces, and field-ready docs/validation/release; Phase F is the ≤20 MB tiny single binary.
 
 ## License
 

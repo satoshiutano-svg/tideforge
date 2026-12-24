@@ -1,6 +1,6 @@
 # Small test prompts for another chat agent
 
-Use any coding agent that can run shell commands in this repo (or anywhere on this PC, with the absolute path `~/Development/tideforge/dist/tideforge`). Each prompt is self-contained and should finish in a minute or two. `AGENTS.md` gives the agent the rules, and `--preview all` renders the three preview PNGs in parallel (~3s).
+Use any coding agent that can run shell commands in this repo (or anywhere on this PC, with the absolute path `~/Development/tideforge/dist/tideforge`). Each prompt is self-contained and should finish in a minute or two. `AGENTS.md` gives the agent the rules, `tideforge skill` lists the 8 focused skills, and `tideforge quick` runs check + GLB + fast 1K `views.png` + inspect in one command; `--preview all` renders the three preview PNGs in parallel (~3s).
 
 ### 1. First asset (preview + textures)
 ```
@@ -30,7 +30,12 @@ Read AGENTS.md. Build examples/garden_bench.ts to out/bench_v1. Then change the 
 ### 6. MCP test (if the agent supports MCP)
 Add this MCP server first (command: `~/Development/tideforge/dist/tideforge`, args: `mcp`), then prompt:
 ```
-Use the tideforge MCP tools: call tideforge_api, then tideforge_build examples/lantern.ts with ascii true, then tideforge_inspect on the GLB. Report only stats, gremlins and the ASCII.
+Use the tideforge MCP tools: call tideforge_skill with no name to list the skills, call tideforge_skill for tideforge, call tideforge_api, then tideforge_build examples/lantern.ts with ascii true, then tideforge_inspect on the GLB. Report only stats, gremlins and the ASCII.
+```
+
+### 7. Full agent loop (reference ritual + template + quick)
+```
+Read AGENTS.md. Use the tideforge-reference and tideforge-recipe skills (`tideforge skill tideforge-reference`): fetch 3-6 real reference images of a storm lantern, view them all, write the reference block, then run `tideforge new storm_lantern --template prop`, fill the recipe from the reference, and loop with `tideforge quick recipes/storm_lantern.ts` until it exits 0. Show the final views.png and stats, and say honestly what still differs from the references.
 ```
 
 If something fails in a prompt, ask the agent to paste the exact command and stderr — that is a bug report for Tideforge.

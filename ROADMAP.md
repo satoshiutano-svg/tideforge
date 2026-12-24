@@ -30,9 +30,9 @@ toolchain: five geometry formats, PBR materials with procedural textures, five-f
 `compare`, `check`, gated lessons, the single binary, 4-angle default preview (`views.png`),
 arbitrary-angle `view` command and recipe camera presets exported as glTF cameras.
 
-## Phase A — Eyes for every asset (this change)
+## Phase A — Eyes for every asset
 
-Status: **in progress** — implemented in this repo change; push/CI pending.
+Status: **done** — committed `40d2613` (push/CI pending).
 
 Goal: a fast, standardized default preview for **any** asset, and on-demand arbitrary cameras.
 
@@ -57,6 +57,36 @@ Goal: a fast, standardized default preview for **any** asset, and on-demand arbi
 - MCP: `tideforge_build` preview parsing includes `views`; new `tideforge_view` tool.
 - Tests: 4-angle sheet dimensions/labels, glTF cameras, camera validation errors, fixed-camera
   render, `view` CLI angles/modes/presets, bare `--preview`.
+
+## Phase A2 — Agent acceleration: focused skills, reference ritual, `new`/`quick` (this change)
+
+Status: **in progress** — implemented in this repo change; push/CI pending.
+
+Goal: an agent loads one short skill, looks at real reference images, runs two or three
+commands, and gets an asset that matches the subject — without thinking twice or burning tokens.
+
+- **8 focused skills** under `skills/<name>/SKILL.md`, embedded byte-identically in the binary
+  via generated `src/skills-data.ts` (`scripts/sync-skills.mjs`):
+  `tideforge` (front door/router), `tideforge-reference` (multi-image look-before-you-model
+  ritual), `tideforge-recipe` (API + shape patterns), `tideforge-look` (preview/camera loop),
+  `tideforge-materials` (PBR palette presets), `tideforge-debug` (TF codes → fixes),
+  `tideforge-workflow` (command loop + token discipline), `tideforge-mcp` (config + tool map).
+- **Reference ritual** (`tideforge-reference`): fetch **3–6 real web images** (front 3/4, side,
+  top/detail), view every image, write an 8-line reference block (silhouette, size in metres,
+  shapes, palette, signature details, skip list), reduce the subject to 3–6 primitives that
+  make ~90% of the silhouette, then blockout → `quick` → compare `views.png` against the
+  references → fix the biggest mismatch (≤3 passes). References live in `/tmp/opencode/refs/`
+  only and never get committed; if web/images are unavailable, state assumptions and continue.
+- **Skill CLI + MCP**: `tideforge skill` lists the 8 skills, `tideforge skill <name>` prints one,
+  `tideforge skill --install [names...]` installs into Claude Code, Codex and OpenCode;
+  MCP gains `tideforge_skill { name? }`.
+- **`tideforge new <name> [--template prop|furniture|vehicle|building|character] [--out DIR]`**
+  creates a working starter recipe with reference block comment, palette, budget, `views`
+  presets and editable blockout; templates are tested to pass `check`.
+- **`tideforge quick <recipe.ts> [--out DIR] [--against PATH] [--json] [-q]`**: compile/check +
+  GLB + fast 1K four-angle `views.png` + inspect in one command, 2–3 terse lines plus a
+  `next:` hint naming the first fix or next step; supports regression diff via `--against`.
+- Docs, tests and binary rebuilt in the same change.
 
 ## Phase B — Things that move: kinematic animation for any asset
 
@@ -120,7 +150,8 @@ hulls, decks, platforms — with explicit walkable/explorable structure.
 
 - **Field reference**: every `defineAsset` / material / geometry / transform / animation /
   skeleton / explore option documented with type, default and example in README, `tideforge
-  api`, `skills/tideforge/SKILL.md` and MCP schemas — generated/checked for drift in tests.
+  api`, the 8 skills in `skills/<name>/SKILL.md` and MCP schemas — generated/checked for drift
+  in tests.
 - **Gallery across fields**: one verified recipe each for a prop, furniture piece, vehicle,
   rigged character, architecture interior and explorable environment, with previews in
   `docs/media/` and one `docs/` showcase page.
@@ -130,6 +161,33 @@ hulls, decks, platforms — with explicit walkable/explorable structure.
 - **Release**: bump to v0.2.0, update `--version`/manifests, publish to npm (after user login)
   and create the GitHub Release with the single binary attached (only with explicit approval).
 - **Honest limits** section updated to match what shipped.
+
+## Phase F — Tiny single binary: ≤20 MB hard gate, stretch ~10 MB
+
+Status: **planned** — starts after Phase A2 is committed; Step 0 is a GO/NO-GO spike.
+
+Goal: the same CLI and behavior in one self-contained `dist/tideforge` of **≤20 MB** (stretch
+~10 MB) with no Node or Bun needed.
+
+- **Why not Bun**: measured Bun binary is 109.6 MB raw and 39.4 MB xz-compressed; stripping does
+  not help because the runtime itself is the payload. Bun cannot reach the gate.
+- **Route**: replace the Bun runtime with a tiny embedded **QuickJS** engine + small native C
+  shims (~2–6 MB expected) + the bundled JS core (~0.5 MB). Same commands: build/view/check/
+  inspect/compare/mcp/skill/new/quick/learn, external `.ts` recipes, glTF/PNG output.
+- **Step 0 spike (GO/NO-GO)**: compile QuickJS + minimal shims and run `--version`, `check`,
+  `build` (GLB) and a `view` render. Gates: binary ≤20 MB, `check` ≤1 s, default sloop GLB
+  build ≤2 s, 256 px fast beauty `view` ≤5 s (previews may use parallel child workers). If the
+  spike misses the size gate or speed is unacceptable, stop and report before rewriting.
+- **Shims + TS**: `fs`, `path`, `os`, process/console/performance, `crypto` sha256, `zlib`
+  deflate for PNG, `child_process` spawn for preview/view workers, and a small TS type-stripper
+  for the recipe subset (interfaces, annotations, generics, `import type`, `as`). Unsupported
+  syntax fails with a clear error; Node source mode stays for development.
+- **Parity**: Node/Bun ↔ tiny binary parity suite (stats, gremlins, GLB structure, all formats,
+  previews, `view`, `quick`, `new`, `skill`, `mcp`), clean-env verification with Node hidden,
+  CI binary job on the tiny artifact.
+- **Tradeoff**: a JS interpreter is slower than Bun's JIT; previews spawn parallel workers to
+  compensate. If preview speed is too slow, optimize hot render loops or report numbers before
+  shipping.
 
 ## Field coverage matrix
 

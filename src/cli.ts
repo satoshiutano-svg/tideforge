@@ -13,6 +13,7 @@ import {
   renderSinglePreview,
   renderCustomViews,
   renderViewsTileWorker,
+  viewsTotalSize,
 } from "./build.ts";
 import type { RenderMode } from "./render.ts";
 import { FORMAT_NAMES, GENERATOR, type FormatName } from "./formats.ts";
@@ -23,7 +24,8 @@ import {
   inspectFile,
   loadSnapshot,
 } from "./diagnose.ts";
-import { SKILL_MD, installSkill, runMcpServer } from "./mcp.ts";
+import { SKILLS, SKILL_NAMES, installSkills, runMcpServer, skillCatalog, skillInstallTargets } from "./mcp.ts";
+import { TEMPLATE_NAMES, isTemplateName, renderTemplate } from "./templates.ts";
 import {
   addLesson,
   approveLesson,
@@ -38,16 +40,25 @@ import {
 const HELP = `tideforge — fast procedural 3D asset builder
 
 USAGE
+  tideforge new <name> [--template T] [--out DIR]  Starter recipe (prop|furniture|vehicle|building|character)
+  tideforge quick <recipe.ts> [options]       Check + GLB + fast 1K views.png + inspect
   tideforge build <recipe.ts...> [options]    Build asset(s)
   tideforge view <recipe.ts> [options]        Render one angle or a recipe camera preset (PNG)
   tideforge inspect <file...> [--json] [--ascii]   Diagnose .glb .gltf .obj .stl .ply
   tideforge compare <before> <after> [--json]      Diff two builds (dir or manifest.json)
   tideforge check <recipe.ts...> [--json]          Compile + validate, write nothing
   tideforge mcp                                Start stdio MCP server
-  tideforge skill [--install]                  Print or install the compact agent skill
+  tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
   tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
                                                Gated lessons: add -> eval -> user approve -> prompt
   tideforge --help | --version
+
+NEW / QUICK OPTIONS
+  --template T           new: prop, furniture, vehicle, building, character (default prop)
+  --out DIR              new: target dir (default recipes); quick/build/view: output dir
+  --against PATH         Compare with previous build dir or manifest.json (exit 1 on regression)
+  --json                 Print one compact JSON object
+  -q, --quiet            Print nothing (exit code only)
 
 BUILD OPTIONS
   --out DIR              Output dir (default out/<name>)
@@ -128,7 +139,7 @@ interface Parsed {
 
 function parseArgv(argv: string[]): Parsed {
   const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install"]);
-  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode"]);
+  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "template"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -495,13 +506,191 @@ async function cmdMcp(): Promise<number> {
 }
 
 async function cmdSkill(parsed: Parsed): Promise<number> {
-  if (parsed.flags.install) {
-    const written = installSkill();
-    for (const w of written) console.log(`installed ${w}`);
+  const { args, flags } = parsed;
+  if (flags.install) {
+    const names = args.length > 0 ? args : [...SKILL_NAMES];
+    for (const n of names) {
+      if (!SKILLS[n]) throw new UsageError(`unknown skill "${n}" (allowed: ${SKILL_NAMES.join(", ")})`);
+    }
+    const home = typeof flags.home === "string" ? flags.home : undefined;
+    const targets = skillInstallTargets(home);
+    installSkills(targets, names);
+    if (!flags.quiet) {
+      for (const t of targets) {
+        console.log(`installed ${t.agent} ${names.length} skill${names.length === 1 ? "" : "s"} → ${t.dir}`);
+      }
+    }
     return 0;
   }
-  process.stdout.write(SKILL_MD);
+  if (args.length > 0) {
+    if (args.length > 1) throw new UsageError("skill takes at most one skill name");
+    const name = args[0];
+    const skill = SKILLS[name];
+    if (!skill) throw new UsageError(`unknown skill "${name}" (allowed: ${SKILL_NAMES.join(", ")})`);
+    process.stdout.write(skill.content);
+    return 0;
+  }
+  const catalog = skillCatalog();
+  if (flags.json) {
+    console.log(JSON.stringify(catalog));
+    return 0;
+  }
+  if (!flags.quiet) {
+    console.log(`Tideforge skills (${catalog.length}) — tideforge skill <name> · tideforge skill --install [names...]`);
+    for (const s of catalog) console.log(`${s.name.padEnd(20)} ${String(s.lines).padStart(3)}L  ${s.description}`);
+  }
   return 0;
+}
+
+async function cmdNew(parsed: Parsed): Promise<number> {
+  const { args, flags } = parsed;
+  if (args.length !== 1) throw new UsageError("new needs exactly one asset name");
+  const name = args[0];
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
+    throw new UsageError(`invalid asset name "${name}" (letters, digits, _ or -, starting with a letter or digit)`);
+  }
+  const templateRaw = typeof flags.template === "string" ? flags.template.trim().toLowerCase() : "prop";
+  if (!isTemplateName(templateRaw)) {
+    throw new UsageError(`unknown template "${templateRaw}" (allowed: ${TEMPLATE_NAMES.join(", ")})`);
+  }
+  const outDir = typeof flags.out === "string" ? flags.out : "recipes";
+  const file = path.join(outDir, `${name}.ts`);
+  if (fs.existsSync(file)) {
+    console.error(`err ${disp(file)}: file already exists (choose another name or edit it)`);
+    return 1;
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, renderTemplate(templateRaw, name));
+  const next = `tideforge quick ${disp(file)}`;
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: true, name, template: templateRaw, file: disp(file), next }));
+    return 0;
+  }
+  if (!flags.quiet) {
+    console.log(`ok created ${disp(file)} (${templateRaw} template) → next: ${next}`);
+  }
+  return 0;
+}
+
+function mergeGremlins(primary: Gremlin[], extra: Gremlin[]): Gremlin[] {
+  const seen = new Set(primary.map((g) => `${g.code}|${g.id}|${g.detail}`));
+  const out = [...primary];
+  for (const g of extra) {
+    const key = `${g.code}|${g.id}|${g.detail}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(g);
+    }
+  }
+  return out;
+}
+
+async function cmdQuick(parsed: Parsed): Promise<number> {
+  const { args, flags } = parsed;
+  if (args.length !== 1) throw new UsageError("quick needs exactly one recipe path");
+  const recipe = args[0];
+  if (!fs.existsSync(recipe)) throw new UsageError(`recipe not found: ${recipe}`);
+  if (typeof flags.against === "string" && !fs.existsSync(flags.against)) {
+    throw new UsageError(`--against path not found: ${flags.against}`);
+  }
+  const quiet = Boolean(flags.quiet);
+  const asJson = Boolean(flags.json);
+  const opts: BuildOptions = { formats: ["glb"], preview: ["views"], fast: true };
+  if (typeof flags.out === "string") opts.outDir = flags.out;
+  if (typeof flags.against === "string") opts.against = flags.against;
+  const started = Date.now();
+
+  let res: BuildResult;
+  try {
+    res = await buildRecipe(recipe, opts);
+  } catch (err) {
+    const message = (err as Error).message;
+    if (quiet) return 1;
+    if (asJson) {
+      console.log(JSON.stringify({ ok: false, recipe: disp(recipe), error: message }));
+      return 1;
+    }
+    console.log(`err ${recipe}: ${message}`);
+    console.log(`next: fix the recipe error, then rerun tideforge quick ${recipe}`);
+    return 1;
+  }
+
+  let inspectOk = true;
+  let inspectGremlins: Gremlin[] = [];
+  if (res.files.glb) {
+    try {
+      const ins = inspectFile(res.files.glb);
+      inspectOk = ins.ok;
+      inspectGremlins = ins.gremlins;
+    } catch (err) {
+      inspectOk = false;
+      inspectGremlins = [{
+        code: "TF003", id: "broken-container", severity: "error", title: "GLB inspection failed",
+        detail: (err as Error).message, fix: "Rebuild with tideforge build; do not hand-edit outputs.", count: 1,
+      } as Gremlin];
+    }
+  }
+
+  const gremlins = mergeGremlins(res.gremlins, inspectGremlins);
+  const ok = res.ok && inspectOk;
+  const m = res.manifest;
+  const comparison = res.comparison;
+  const errors = gremlins.filter((g) => g.severity === "error");
+  const warnings = gremlins.filter((g) => g.severity === "warning");
+  const viewsFile = res.files.views ?? path.join(res.outDir, "views.png");
+
+  let next: string;
+  if (errors.length > 0) {
+    const g = errors[0];
+    next = `fix ${g.code} ${g.id} — ${g.fix} · then rerun tideforge quick ${recipe}`;
+  } else if (comparison && !comparison.ok) {
+    const ids = comparison.checks.newlyFailing.slice(0, 3).join(", ");
+    next = `fix regression${ids ? ` (${ids})` : ""} vs ${flags.against} · then rerun tideforge quick ${recipe}`;
+  } else if (!ok) {
+    next = `inspect ${res.files.glb ? disp(res.files.glb) : recipe} for the failing check, then rerun tideforge quick ${recipe}`;
+  } else {
+    next = `open ${disp(viewsFile)} and compare with the reference; fix the biggest mismatch, then rerun tideforge quick ${recipe}`;
+  }
+
+  if (quiet) return ok ? 0 : 1;
+  if (asJson) {
+    console.log(JSON.stringify({
+      ok,
+      name: m.name,
+      recipe: disp(path.resolve(recipe)),
+      out: disp(res.outDir),
+      files: {
+        glb: res.files.glb ? disp(res.files.glb) : undefined,
+        views: res.files.views ? disp(res.files.views) : undefined,
+        manifest: disp(res.files.manifest),
+      },
+      stats: { triangles: m.stats.triangles, vertices: m.stats.vertices, parts: m.stats.parts, materials: m.stats.materials },
+      glbBytes: m.bytes,
+      bounds: m.bounds.size,
+      checksOk: res.checksOk,
+      inspectOk,
+      summary: res.summary,
+      gremlins,
+      ...(comparison ? { comparison } : {}),
+      next,
+      ms: Date.now() - started,
+    }));
+    return ok ? 0 : 1;
+  }
+
+  const secs = ((Date.now() - started) / 1000).toFixed(2);
+  const cmpNote = comparison ? (comparison.ok ? " · compare ok" : " · REGRESSION") : "";
+  console.log(
+    `${ok ? "ok" : "FAIL"} ${m.name} ${fmtInt(m.stats.triangles)}t ${fmtInt(m.stats.vertices)}v ${fmtKB(m.bytes)} ${m.stats.parts}p ${m.stats.materials}m ${secs}s${cmpNote} → ${disp(res.outDir)}`,
+  );
+  const viewsSize = viewsTotalSize(opts);
+  console.log(
+    `out ${res.files.glb ? disp(res.files.glb) : "(no glb)"} + ${disp(viewsFile)} (${viewsSize}px fast)${warnings.length > 0 ? ` · ${warnings.length} warn` : ""}`,
+  );
+  if (comparison) for (const line of comparisonLines(comparison)) console.log(line);
+  printGremlins(gremlins);
+  console.log(`next: ${next}`);
+  return ok ? 0 : 1;
 }
 
 async function cmdLearn(parsed: Parsed): Promise<number> {
@@ -605,6 +794,10 @@ async function main(): Promise<number> {
         return await cmdMcp();
       case "skill":
         return await cmdSkill(parsed);
+      case "new":
+        return await cmdNew(parsed);
+      case "quick":
+        return await cmdQuick(parsed);
       case "learn":
         return await cmdLearn(parsed);
       case "__preview": {

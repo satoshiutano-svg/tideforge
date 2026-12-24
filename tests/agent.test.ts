@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 import {
   addLesson, approveLesson, evaluateLessons, listLessons, rejectLesson, revertLessons, lessonsPrompt,
 } from "../src/learn.ts";
-import { SKILL_MD, installSkill } from "../src/mcp.ts";
+import { SKILLS, SKILL_NAMES, SKILL_MD, installSkills, skillCatalog, skillInstallTargets } from "../src/mcp.ts";
+import { TEMPLATE_NAMES, renderTemplate, templateTitle } from "../src/templates.ts";
+import { checkRecipe } from "../src/build.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "src", "cli.ts");
@@ -65,25 +67,268 @@ test("learn loop gates approval on eval and is versioned + reversible", async ()
   }
 });
 
-test("skill text is complete and installer writes agent-specific files", () => {
-  assert.match(SKILL_MD, /name: tideforge/);
-  assert.match(SKILL_MD, /tideforge build/);
-  assert.match(SKILL_MD, /tideforge mcp/);
-  assert.match(SKILL_MD, /tideforge learn/);
-  // Repository skill file must stay byte-identical to the embedded skill.
-  const repoSkill = path.join(ROOT, "skills", "tideforge", "SKILL.md");
-  assert.equal(fs.readFileSync(repoSkill, "utf8"), SKILL_MD);
+test("skills: 8 files embedded byte-identically with line budgets; blueprint/roadmap drift guards", () => {
+  assert.deepEqual([...SKILL_NAMES], [
+    "tideforge",
+    "tideforge-reference",
+    "tideforge-recipe",
+    "tideforge-materials",
+    "tideforge-look",
+    "tideforge-debug",
+    "tideforge-workflow",
+    "tideforge-mcp",
+  ]);
+  const skillDirs = fs
+    .readdirSync(path.join(ROOT, "skills"), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  assert.deepEqual(skillDirs, [...SKILL_NAMES].sort());
 
+  for (const name of SKILL_NAMES) {
+    const file = fs.readFileSync(path.join(ROOT, "skills", name, "SKILL.md"), "utf8");
+    assert.equal(file, SKILLS[name].content, `${name}: skills/<name>/SKILL.md drifted from src/skills-data.ts — run npm run skills:sync`);
+    assert.match(file, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`), `${name}: frontmatter name must equal folder`);
+    const lines = file.replace(/\n$/, "").split("\n").length;
+    const max = name === "tideforge-recipe" || name === "tideforge-reference" ? 130 : 80;
+    assert.ok(lines <= max, `${name}: ${lines} lines exceeds budget ${max}`);
+  }
+
+  // Content contracts agents rely on.
+  const front = SKILLS.tideforge.content;
+  assert.equal(SKILL_MD, front);
+  for (const name of SKILL_NAMES) assert.ok(front.includes(name), `front door must mention ${name}`);
+  assert.match(front, /tideforge new/);
+  assert.match(front, /tideforge quick/);
+  assert.match(front, /tideforge mcp/);
+  assert.match(front, /tideforge learn/);
+  assert.match(SKILLS["tideforge-reference"].content, /3–6/);
+  assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/opencode\/refs/);
+  assert.match(SKILLS["tideforge-reference"].content, /REFERENCE/);
+  assert.match(SKILLS["tideforge-recipe"].content, /defineAsset/);
+  assert.match(SKILLS["tideforge-materials"].content, /roughness/);
+  assert.match(SKILLS["tideforge-look"].content, /views\.png/);
+  assert.match(SKILLS["tideforge-debug"].content, /TF045/);
+  assert.match(SKILLS["tideforge-workflow"].content, /--against/);
+  assert.match(SKILLS["tideforge-mcp"].content, /tideforge_skill/);
+
+  const catalog = skillCatalog();
+  assert.equal(catalog.length, 8);
+  for (const s of catalog) assert.ok(s.description.length > 20 && s.lines > 10);
+
+  // Blueprint drift: every skill, CLI command, MCP tool, source module and script is mapped.
+  const bp = fs.readFileSync(path.join(ROOT, "BLUEPRINT.md"), "utf8");
+  for (const name of SKILL_NAMES) assert.ok(bp.includes("`" + name + "`"), `BLUEPRINT.md missing skill ${name}`);
+  for (const cmd of ["new", "quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn"]) {
+    assert.ok(bp.includes(`tideforge ${cmd}`), `BLUEPRINT.md missing command ${cmd}`);
+  }
+  for (const tool of ["tideforge_skill", "tideforge_api", "tideforge_build", "tideforge_view", "tideforge_check", "tideforge_inspect", "tideforge_compare", "tideforge_lessons"]) {
+    assert.ok(bp.includes(tool), `BLUEPRINT.md missing tool ${tool}`);
+  }
+  for (const f of fs.readdirSync(path.join(ROOT, "src")).filter((n) => n.endsWith(".ts"))) {
+    assert.ok(bp.includes(`src/${f}`), `BLUEPRINT.md missing src/${f}`);
+  }
+  for (const f of fs.readdirSync(path.join(ROOT, "scripts"))) {
+    assert.ok(bp.includes(`scripts/${f}`), `BLUEPRINT.md missing scripts/${f}`);
+  }
+  const roadmap = fs.readFileSync(path.join(ROOT, "ROADMAP.md"), "utf8");
+  assert.match(roadmap, /Phase A2/);
+  assert.match(roadmap, /Phase F/);
+});
+
+test("skill installer writes all 8 skills for claude, codex and opencode", () => {
   const dir = tempDir("skill");
   try {
-    const targets = [
-      { agent: "claude", file: path.join(dir, "claude", "SKILL.md") },
-      { agent: "codex", file: path.join(dir, "codex", "SKILL.md") },
-      { agent: "opencode", file: path.join(dir, "opencode", "SKILL.md") },
-    ];
-    const written = installSkill(targets);
-    assert.equal(written.length, 3);
-    for (const t of targets) assert.equal(fs.readFileSync(t.file, "utf8"), SKILL_MD);
+    const targets = skillInstallTargets(dir);
+    assert.deepEqual(targets.map((t) => t.agent), ["claude", "codex", "opencode"]);
+    assert.ok(targets[0].dir.endsWith(path.join(".claude", "skills")));
+    assert.ok(targets[1].dir.endsWith(path.join(".codex", "skills")));
+    assert.ok(targets[2].dir.endsWith(path.join(".config", "opencode", "skills")));
+    const written = installSkills(targets);
+    assert.equal(written.length, 24);
+    for (const t of targets) {
+      for (const name of SKILL_NAMES) {
+        assert.equal(fs.readFileSync(path.join(t.dir, name, "SKILL.md"), "utf8"), SKILLS[name].content);
+      }
+    }
+    const partial = installSkills([targets[0]], ["tideforge"]);
+    assert.equal(partial.length, 1);
+    assert.throws(() => installSkills([targets[0]], ["nope"]), /Unknown skill "nope"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI skill: list, print one, install via --home, unknown exits 2", () => {
+  const listed = runCli(["skill"]);
+  assert.equal(listed.status, 0, listed.stderr);
+  for (const name of SKILL_NAMES) assert.ok(listed.stdout.includes(name), `skill list missing ${name}`);
+  const one = runCli(["skill", "tideforge-reference"]);
+  assert.equal(one.status, 0, one.stderr);
+  assert.equal(one.stdout, SKILLS["tideforge-reference"].content);
+  const unknown = runCli(["skill", "nope"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown skill "nope"/);
+  const json = runCli(["skill", "--json"]);
+  assert.equal(json.status, 0);
+  assert.equal(JSON.parse(json.stdout.trim()).length, 8);
+
+  const home = tempDir("skill-home");
+  try {
+    const inst = runCli(["skill", "--install", "--home", home]);
+    assert.equal(inst.status, 0, inst.stderr);
+    const lines = inst.stdout.trim().split("\n");
+    assert.equal(lines.length, 3, "one summary line per agent");
+    assert.match(lines[0], /^installed claude 8 skills → /);
+    assert.match(lines[1], /^installed codex 8 skills → /);
+    assert.match(lines[2], /^installed opencode 8 skills → /);
+    for (const rel of [".claude/skills", ".codex/skills", ".config/opencode/skills"]) {
+      for (const name of SKILL_NAMES) {
+        assert.equal(fs.readFileSync(path.join(home, rel, name, "SKILL.md"), "utf8"), SKILLS[name].content);
+      }
+    }
+    const partial = runCli(["skill", "--install", "tideforge", "tideforge-debug", "--home", home]);
+    assert.equal(partial.status, 0, partial.stderr);
+    assert.match(partial.stdout, /^installed claude 2 skills → /);
+    const bad = runCli(["skill", "--install", "nope", "--home", home]);
+    assert.equal(bad.status, 2);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("templates: all 5 pass check, embed reference block, views and the asset name", async () => {
+  const dir = tempDir("templates");
+  try {
+    for (const template of TEMPLATE_NAMES) {
+      const name = `test_${template}`;
+      const content = renderTemplate(template, name);
+      assert.ok(content.includes(`name: "${name}"`));
+      assert.ok(content.includes(`title: "${templateTitle(name)}"`));
+      assert.match(content, /\/\/ REFERENCE:/);
+      assert.match(content, /palette:\s*{/);
+      assert.match(content, /budget:\s*{/);
+      assert.match(content, /views:\s*{/);
+      const file = path.join(dir, `${name}.ts`);
+      fs.writeFileSync(file, content);
+      const res = await checkRecipe(file);
+      assert.equal(res.checksOk, true, `${template}: checks failed: ${res.checks.map((c) => `${c.id}:${c.detail}`).filter(Boolean).join(", ")}`);
+      assert.equal(res.summary.errors, 0, `${template}: ${res.gremlins.filter((g) => g.severity === "error").map((g) => g.code).join(", ")}`);
+      assert.ok(res.stats.triangles > 0 && res.stats.parts >= 3, `${template}: empty template`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI new: writes starter, defaults to prop + recipes/, refuses overwrite, validates args", () => {
+  const cwd = tempDir("new-cwd");
+  const out = tempDir("new-out");
+  try {
+    // Default template + directory relative to cwd.
+    const d = runCli(["new", "my_crate"], { cwd });
+    assert.equal(d.status, 0, d.stderr);
+    assert.equal(
+      d.stdout.trim(),
+      "ok created recipes/my_crate.ts (prop template) → next: tideforge quick recipes/my_crate.ts",
+    );
+    const file = path.join(cwd, "recipes", "my_crate.ts");
+    assert.equal(fs.readFileSync(file, "utf8"), renderTemplate("prop", "my_crate"));
+
+    const j = runCli(["new", "chair_01", "--template", "furniture", "--out", out, "--json"], { cwd });
+    assert.equal(j.status, 0, j.stderr);
+    const payload = JSON.parse(j.stdout.trim());
+    assert.equal(payload.ok, true);
+    assert.equal(payload.template, "furniture");
+    assert.ok(fs.existsSync(path.join(out, "chair_01.ts")));
+
+    const exists = runCli(["new", "chair_01", "--template", "furniture", "--out", out], { cwd });
+    assert.equal(exists.status, 1);
+    assert.match(exists.stderr, /already exists/);
+
+    const badTemplate = runCli(["new", "x1", "--template", "spaceship", "--out", out], { cwd });
+    assert.equal(badTemplate.status, 2);
+    assert.match(badTemplate.stderr, /unknown template "spaceship".*prop, furniture, vehicle, building, character/);
+    const badName = runCli(["new", "../evil", "--out", out], { cwd });
+    assert.equal(badName.status, 2);
+    assert.match(badName.stderr, /invalid asset name/);
+    const noName = runCli(["new"], { cwd });
+    assert.equal(noName.status, 2);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("CLI quick: check + GLB + fast 1K views + inspect, json/quiet, failure and usage exits", () => {
+  const dir = tempDir("quick");
+  try {
+    const out = path.join(dir, "lantern");
+    const res = runCli(["quick", "examples/lantern.ts", "--out", out]);
+    assert.equal(res.status, 0, res.stderr);
+    const lines = res.stdout.trim().split("\n");
+    assert.equal(lines.length, 3, `expected 3 terse lines, got:\n${res.stdout}`);
+    assert.match(lines[0], /^ok lantern \d+t \d+v [\d.]+KB \d+p \d+m [\d.]+s → /);
+    assert.match(lines[1], /^out .*lantern\.glb \+ .*views\.png \(1024px fast\)$/);
+    assert.match(lines[2], /^next: open .*views\.png and compare with the reference/);
+    assert.deepEqual(fs.readdirSync(out).sort(), ["lantern.glb", "manifest.json", "views.png"]);
+    const png = fs.readFileSync(path.join(out, "views.png"));
+    assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.equal(png.readUInt32BE(16), 1024);
+    assert.equal(png.readUInt32BE(20), 1024);
+
+    const asJson = runCli(["quick", "examples/lantern.ts", "--out", path.join(dir, "json"), "--json"]);
+    assert.equal(asJson.status, 0, asJson.stderr);
+    const payload = JSON.parse(asJson.stdout.trim());
+    assert.equal(payload.ok, true);
+    assert.equal(payload.name, "lantern");
+    assert.equal(payload.inspectOk, true);
+    assert.ok(payload.stats.triangles > 0);
+    assert.equal(payload.files.views, path.join(dir, "json", "views.png"));
+    assert.ok(fs.existsSync(payload.files.glb));
+
+    const quiet = runCli(["quick", "examples/lantern.ts", "--out", path.join(dir, "q"), "-q"]);
+    assert.equal(quiet.status, 0);
+    assert.equal(quiet.stdout, "");
+
+    const missing = runCli(["quick", "does_not_exist.ts"]);
+    assert.equal(missing.status, 2);
+    const badAgainst = runCli(["quick", "examples/lantern.ts", "--against", "nope_dir"]);
+    assert.equal(badAgainst.status, 2);
+
+    // Budget failure: FAIL line + gremlin + next hint naming the first fix, exit 1.
+    const bad = fs
+      .readFileSync(path.join(ROOT, "examples", "lantern.ts"), "utf8")
+      .replace(/budget:\s*{[^}]*}/, "budget: { triangles: 100, bytes: 400000, parts: 100 }");
+    const badFile = path.join(dir, "bad_lantern.ts");
+    fs.writeFileSync(badFile, bad);
+    const fail = runCli(["quick", badFile, "--out", path.join(dir, "bad")]);
+    assert.equal(fail.status, 1, fail.stdout);
+    assert.match(fail.stdout, /^FAIL lantern /);
+    assert.match(fail.stdout, /^err TF020 triangle-budget:.*\| fix: /m);
+    assert.match(fail.stdout, /^next: fix TF020 triangle-budget/m);
+    assert.ok(fs.existsSync(path.join(dir, "bad", "views.png")), "views still rendered on failure");
+
+    const failJson = runCli(["quick", badFile, "--out", path.join(dir, "badjson"), "--json"]);
+    assert.equal(failJson.status, 1);
+    const failedPayload = JSON.parse(failJson.stdout.trim());
+    assert.equal(failedPayload.ok, false);
+    assert.ok(failedPayload.gremlins.some((g: any) => g.code === "TF020" && g.severity === "error"));
+    assert.match(failedPayload.next, /^fix TF020 /);
+
+    // Regression against a clean previous build.
+    const reg = runCli(["quick", badFile, "--out", path.join(dir, "reg"), "--against", out]);
+    assert.equal(reg.status, 1);
+    assert.match(reg.stdout, /REGRESSION/);
+    assert.match(reg.stdout, /newly failing: triangle-budget/);
+
+    // Build error (bad syntax): short message + next line, exit 1.
+    const broken = path.join(dir, "broken.ts");
+    fs.writeFileSync(broken, 'import { defineAsset } from "tideforge";\nexport default defineAsset({ name: "x" \n');
+    const err = runCli(["quick", broken, "--out", path.join(dir, "broken")]);
+    assert.equal(err.status, 1);
+    assert.match(err.stdout, /^err .*broken\.ts:/m);
+    assert.match(err.stdout, /^next: fix the recipe error/m);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -128,6 +373,32 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("MCP tideforge_skill lists 8 skills, returns one skill's markdown and rejects unknown names", () => {
+  const messages = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "tideforge_skill", arguments: {} } },
+    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "tideforge_skill", arguments: { name: "tideforge-reference" } } },
+    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "tideforge_skill", arguments: { name: "nope" } } },
+  ];
+  const input = messages.map((m) => JSON.stringify(m)).join("\n") + "\n";
+  const proc = runCli(["mcp"], { input });
+  assert.equal(proc.status, 0, proc.stderr);
+  const lines = proc.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 5, "notification must not produce a response");
+  const toolNames = lines[1].result.tools.map((t: any) => t.name);
+  assert.ok(toolNames.includes("tideforge_skill"));
+  const catalog = JSON.parse(lines[2].result.content[0].text);
+  assert.equal(catalog.length, 8);
+  assert.deepEqual(catalog.map((s: any) => s.name), [...SKILL_NAMES]);
+  assert.ok(catalog.every((s: any) => typeof s.description === "string" && s.description.length > 20 && s.lines > 0));
+  assert.equal(lines[3].result.content[0].text, SKILLS["tideforge-reference"].content);
+  assert.equal(lines[3].result.isError, undefined);
+  assert.equal(lines[4].result.isError, true);
+  assert.match(lines[4].result.content[0].text, /unknown skill "nope"/);
 });
 
 test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare", () => {

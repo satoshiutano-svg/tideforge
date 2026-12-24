@@ -1,5 +1,5 @@
-// Agent-native layer: compact skill text, skill installer, and a zero-dependency
-// stdio MCP server exposing build/check/inspect/compare/api/lessons as terse tools.
+// Agent-native layer: embedded skill texts, skill catalog/installer, and a zero-dependency
+// stdio MCP server exposing skill/build/view/check/inspect/compare/api/lessons as terse tools.
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -9,94 +9,65 @@ import { FORMAT_NAMES, GENERATOR, type FormatName } from "./formats.ts";
 import { buildRecipe, checkRecipe, renderCustomViews, type PreviewKind } from "./build.ts";
 import { compareSnapshots, inspectFile, loadSnapshot } from "./diagnose.ts";
 import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.ts";
+import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 
 export const VERSION = "0.1.0";
 
-export const SKILL_MD = `---
-name: tideforge
-description: Build procedural 3D assets from TypeScript recipes to GLB/OBJ/STL/PLY with previews, diagnostics, and compact agent-friendly output.
----
+export {
+  SKILLS,
+  SKILL_NAMES,
+};
+export type { SkillDef };
 
-# Tideforge
+export const SKILL_MD = SKILLS.tideforge.content;
 
-Write one self-contained TypeScript recipe, build it with tiny commands, inspect files without guessing.
+export interface SkillSummary {
+  name: string;
+  description: string;
+  lines: number;
+}
 
-## Commands (run in any project; binary is \`tideforge\`, source is \`node src/cli.ts\`)
+/** Compact list of the agent skills (name, one-line description, line count). */
+export function skillCatalog(): SkillSummary[] {
+  return SKILL_NAMES.map((name) => {
+    const s = SKILLS[name];
+    return { name: s.name, description: s.description, lines: s.content.replace(/\n$/, "").split("\n").length };
+  });
+}
 
-- \`tideforge build recipe.ts\` → writes \`out/<name>/\` (GLB + manifest.json). One line: \`ok name Nt Nv KB → path\`
-- \`tideforge build recipe.ts --preview\` → \`views.png\`: one 2K (2048²) 2×2 image of four 1K angle renders (default preview); \`--fast\` halves it
-- \`tideforge build recipe.ts --format all --preview all --report --ascii\` → all formats, views/hero/sheet/diagnostics PNGs, report.json, ASCII
-- \`tideforge view recipe.ts --azimuth 120 --elevation 30 --size 1024\` → one arbitrary-angle PNG (\`--azimuth\` takes a comma list); \`--camera NAME\` uses a recipe \`views\` preset; \`--mode beauty|wireframe|normals|albedo|uv|clay\`
-- \`tideforge build recipe.ts --against prevDir\` → regression diff (exit 1 on new errors/regressions)
-- \`tideforge inspect file.glb [--json] [--ascii]\` → stats, bounds, gremlins with fixes (works on glb/gltf/obj/stl/ply)
-- \`tideforge compare beforeDir afterDir [--json]\`
-- \`tideforge check recipe.ts\` → compile + validate, writes nothing
-- \`tideforge mcp\` → stdio MCP server (tools: tideforge_build, tideforge_view, tideforge_check, tideforge_inspect, tideforge_compare, tideforge_api, tideforge_lessons)
-- \`tideforge skill [--install]\` → print or install this skill for Claude Code / Codex / OpenCode
-- \`tideforge learn add "<rule>"\` → candidate lesson; \`learn eval\`; user runs \`learn approve <id>\`; \`learn prompt\` prints active rules
+export function getSkill(name: string): SkillDef | undefined {
+  return SKILLS[name];
+}
 
-Flags: \`--out DIR\`, \`--format glb,gltf,obj,stl,ply|all\`, \`--preview views,hero,sheet,diag|all\`, \`--views-size N\`, \`--ascii\`, \`--report\`, \`--json\`, \`--fast\`, \`--ssaa 1-4\`, \`--hero-size N\`, \`--sheet-tile WxH\`, \`--no-ssao\`, \`-q\`. View flags: \`--azimuth LIST\`, \`--elevation N\`, \`--fov N\`, \`--size N\`, \`--camera NAME\`, \`--mode MODE\`, \`--no-ground\`.
-Exit codes: 0 ok · 1 asset/check/regression failure · 2 usage/IO error.
-Gremlin codes are stable: TF001 non-finite, TF003 bad container, TF010 normals, TF011 degenerate, TF012 index range, TF013 winding, TF020-023 budgets, TF030-032 scale, TF040-045 materials/UVs.
+export interface SkillInstallTarget {
+  agent: string;
+  dir: string;
+}
 
-## Recipe shape
-
-\`\`\`ts
-import { defineAsset, group, part, box, cylinder, sphere, lathe, loft, tube, torus, cone, extrude, mergeGeometries, flatFaces, transformGeometry, quatFromEulerXYZ, TAU, type Geometry } from "tideforge";
-
-export default defineAsset({
-  name: "my_asset",                    // [a-zA-Z0-9_-]
-  title: "My Asset",
-  units: "meters",
-  background: "#101820",
-  palette: {
-    oak: { color: "#7a5230", roughness: 0.8, texture: "wood" },       // texture: wood|metal|fabric|stone|checker
-    steel: { color: "#8a9199", roughness: 0.32, metallic: 0.9, texture: "metal" },
-  },
-  budget: { triangles: 12000, bytes: 400_000, parts: 120 },
-  views: {                                   // optional camera presets -> glTF cameras + view --camera
-    hero: { eye: [1.6, 1.1, 2.2], target: [0, 0.7, 0], fov: 35 },
-  },
-  build: () => [
-    group("root", [
-      part("base", box({ size: [2, 0.3, 1.2] }), "oak", { pos: [0, 0.15, 0] }),
-      part("post", cylinder({ radius: 0.12, height: 1.6, segments: 16 }), "steel", { pos: [0, 1.1, 0] }),
-    ]),
-  ],
-});
-\`\`\`
-
-Geometry helpers return \`{ positions: Float32Array, normals: Float32Array, indices: Uint32Array }\` (Y up, meters).
-Box: \`box({ size:[x,y,z], bevel? })\` · Cylinder: \`cylinder({ radius | radiusTop/radiusBottom, height, segments?, cap?, flat? })\` · Sphere: \`sphere({ radius, widthSegments?, heightSegments? })\` · Cone: \`cone({ radius, height, segments? })\` · Torus: \`torus({ radius, tube, radialSegments?, tubularSegments?, arc? })\` · Lathe: \`lathe({ profile:[[r,y],...], segments?, cap?, flat? })\` · Loft: \`loft({ sections:[{ z, points:[[x,y],...] }], cap?, smooth? })\` · Tube: \`tube({ points:[[x,y,z],...], radius, radialSegments?, closed?, caps? })\` · Extrude: \`extrude({ points:[[x,y],...], depth })\` (XY polygon extruded along Z, centred on z=0).
-Transforms: \`part(name, geometry, material, { pos, rot, scale, quat })\`; inline material \`{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture? }\` also works.
-Every recipe is self-contained: only \`import ... from "tideforge"\`; no other imports (works in the single binary).
-
-## Workflow that saves tokens
-
-1. Run \`tideforge build recipe.ts --ascii\` (or \`--json\`) → read the one-line stats + gremlins.
-2. Fix gremlins by code and \`fix:\` hint before rendering images.
-3. Ask for eyes: \`--preview\` gives \`views.png\` (four 1K angles in one 2K 2×2 grid); \`--preview all\` adds hero.png, sheet.png, diagnostics.png; \`view --azimuth N\` / \`view --camera NAME\` for a close-up or interior.
-4. Before changing an approved asset, build to a new \`--out\` and use \`--against\` to catch regressions.
-5. Never dump manifest.json or report.json wholesale; use \`inspect --json\` or read specific fields.
-`;
-
-export function skillInstallTargets(home = os.homedir()): Array<{ agent: string; file: string }> {
+export function skillInstallTargets(home = os.homedir()): SkillInstallTarget[] {
   return [
-    { agent: "claude", file: path.join(home, ".claude", "skills", "tideforge", "SKILL.md") },
-    { agent: "codex", file: path.join(home, ".codex", "skills", "tideforge", "SKILL.md") },
-    { agent: "opencode", file: path.join(home, ".config", "opencode", "skills", "tideforge", "SKILL.md") },
+    { agent: "claude", dir: path.join(home, ".claude", "skills") },
+    { agent: "codex", dir: path.join(home, ".codex", "skills") },
+    { agent: "opencode", dir: path.join(home, ".config", "opencode", "skills") },
   ];
 }
 
-export function installSkill(
-  targets: Array<{ agent: string; file: string }> = skillInstallTargets(),
-  content = SKILL_MD,
+/** Install skills (all by default) into each agent's skills directory; returns written paths. */
+export function installSkills(
+  targets: SkillInstallTarget[] = skillInstallTargets(),
+  names: readonly string[] = SKILL_NAMES,
 ): string[] {
+  for (const n of names) {
+    if (!SKILLS[n]) throw new Error(`Unknown skill "${n}" (allowed: ${SKILL_NAMES.join(", ")})`);
+  }
   const written: string[] = [];
   for (const t of targets) {
-    fs.mkdirSync(path.dirname(t.file), { recursive: true });
-    fs.writeFileSync(t.file, content);
-    written.push(t.file);
+    for (const n of names) {
+      const file = path.join(t.dir, n, "SKILL.md");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, SKILLS[n].content);
+      written.push(file);
+    }
   }
   return written;
 }
@@ -116,9 +87,10 @@ loft({sections:[{z,points:[[x,y]]}],cap?,smooth?}) · tube({points:[[x,y,z]],rad
 extrude({points:[[x,y]],depth}) // XY outline extruded along Z, centred
 transformGeometry(g,{pos?,rot?,scale?,quat?}) · mergeGeometries(gs) · flatFaces(g) · flatGeometry(g) · smoothNormals(pos,idx)
 MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"checker"}
-Budget: {triangles?,bytes?,parts?,maxDimension?} (defaults 12000 tris / 400000 glb bytes / 120 parts)
+Budget: {triangles?,bytes?,parts?,maxDimension?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
 Transform: {pos?:[x,y,z],rot?:[x,y,z] radians,scale?:number|[x,y,z],quat?:[x,y,z,w]}
-Full skill: run "tideforge skill".`;
+Starter: "tideforge new <name> --template prop|furniture|vehicle|building|character" · fast loop: "tideforge quick recipe.ts"
+Skills (8): tideforge, tideforge-reference, tideforge-recipe, tideforge-materials, tideforge-look, tideforge-debug, tideforge-workflow, tideforge-mcp — MCP tideforge_skill {name} or CLI "tideforge skill <name>".`;
 
 const TOOLS = [
   {
@@ -186,6 +158,16 @@ const TOOLS = [
     name: "tideforge_api",
     description: "Compact Tideforge recipe API reference.",
     inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "tideforge_skill",
+    description: "List Tideforge's 8 focused skills or fetch one skill by name (start with \"tideforge\"); compact markdown designed to stop agents guessing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Skill name: tideforge | tideforge-reference | tideforge-recipe | tideforge-materials | tideforge-look | tideforge-debug | tideforge-workflow | tideforge-mcp (omit to list)" },
+      },
+    },
   },
   {
     name: "tideforge_lessons",
@@ -328,6 +310,15 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
     return { text: JSON.stringify(cmp), isError: !cmp.ok };
   }
   if (name === "tideforge_api") return { text: API_REF };
+  if (name === "tideforge_skill") {
+    const skillName = typeof args.name === "string" ? args.name.trim() : "";
+    if (!skillName) return { text: JSON.stringify(skillCatalog()) };
+    const skill = SKILLS[skillName];
+    if (!skill) {
+      return { text: `error: unknown skill "${skillName}" (allowed: ${SKILL_NAMES.join(", ")})`, isError: true };
+    }
+    return { text: skill.content };
+  }
   if (name === "tideforge_lessons") {
     const action = String(args.action ?? "list");
     if (action === "list") {
@@ -366,7 +357,7 @@ async function handleMessage(msg: any): Promise<void> {
           protocolVersion,
           capabilities: { tools: {} },
           serverInfo: { name: "tideforge", version: VERSION },
-          instructions: "Tideforge builds procedural 3D assets from TS recipes. Start with tideforge_api or the tideforge skill; build default is terse.",
+          instructions: "Tideforge builds procedural 3D assets from TS recipes. Start with tideforge_skill {name:\"tideforge\"} (front door to 8 compact skills), then tideforge_api for the recipe API; default build output is terse.",
         },
       });
       return;

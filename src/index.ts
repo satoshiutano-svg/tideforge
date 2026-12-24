@@ -66,8 +66,10 @@ export type {
 } from "./build.ts";
 
 export {
-  SKILL_MD, installSkill, skillInstallTargets, runMcpServer, VERSION,
+  SKILL_MD, SKILLS, SKILL_NAMES, skillCatalog, getSkill, installSkills, skillInstallTargets,
+  runMcpServer, VERSION,
 } from "./mcp.ts";
+export type { SkillDef, SkillSummary, SkillInstallTarget } from "./mcp.ts";
 
 export {
   addLesson, evaluateLessons, runEvalSuite, approveLesson, rejectLesson, revertLessons,

@@ -6,7 +6,7 @@
 
 ## Elevator pitch
 
-Most procedural 3D workflows need Blender + Python, a browser/GPU stack, or a heavy npm dependency tree. Tideforge is one small TypeScript codebase: write a self-contained recipe using primitives, lathes, lofts and tubes; get a game-ready GLB with PBR materials, embedded procedural textures and automatic UVs, plus a compact one-line summary of stats and actionable gremlins. Ask for eyes and the default preview renders one 2K image with four 1K angles (`views.png`); `view` renders any arbitrary angle or recipe camera preset, and `--preview all` adds a hero shot, a 6-view turnaround and a 2×2 diagnostic sheet (wireframe/normals/albedo/UVs) on the CPU. It is built so coding agents can use it cheaply: terse output, stable error codes with fixes, a compact skill, a stdio MCP server, and a gated lessons loop where new rules must pass an eval and be approved by the user before activation.
+Most procedural 3D workflows need Blender + Python, a browser/GPU stack, or a heavy npm dependency tree. Tideforge is one small TypeScript codebase: write a self-contained recipe using primitives, lathes, lofts and tubes; get a game-ready GLB with PBR materials, embedded procedural textures and automatic UVs, plus a compact one-line summary of stats and actionable gremlins. Ask for eyes and the default preview renders one 2K image with four 1K angles (`views.png`); `view` renders any arbitrary angle or recipe camera preset, and `--preview all` adds a hero shot, a 6-view turnaround and a 2×2 diagnostic sheet (wireframe/normals/albedo/UVs) on the CPU. It is built so coding agents can use it cheaply: terse output, stable error codes with fixes, 8 focused skills (including a look-before-you-model reference ritual), `new` templates + a `quick` loop, a stdio MCP server, and a gated lessons loop where new rules must pass an eval and be approved by the user before activation.
 
 ## Why it has a real shot
 
@@ -62,11 +62,13 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"js
 - [x] M3: fast preview profile, deterministic builds, budget/health gremlins, performance measured.
 - [x] M4: stdio MCP server, embedded + installable skill, gated lessons with eval + versioned history.
 - [x] M5: single binary built and verified in a clean environment, 3 example recipes, tests, CI config, README, launch kit.
-- [x] Phase A: default 2K four-angle `views.png` (parallel tile workers), `view` CLI for arbitrary angles/modes, recipe `views` camera presets exported as glTF cameras, MCP `tideforge_view`, 53 tests.
+- [x] Phase A: default 2K four-angle `views.png` (parallel tile workers), `view` CLI for arbitrary angles/modes, recipe `views` camera presets exported as glTF cameras, MCP `tideforge_view`.
+- [x] Phase A2: 8 focused skills + blueprint drift guards, multi-image reference ritual, `new` (5 templates), `quick` loop (check + GLB + fast 1K views + inspect), `tideforge_skill` MCP tool, 59 tests.
+- [ ] Phase F: tiny self-contained binary ≤20 MB (stretch ~10 MB) via QuickJS + native shims.
 
 ## User-gated steps (need Ulfat's explicit yes)
 
-1. **Push Phase A** to GitHub (`git push`) after the local commit and check CI is green.
+1. **Push** local commits (`40d2613` Phase A + Phase A2) to GitHub (`git push`) and check CI is green.
 2. **npm publish**: package builds via `scripts/build-npm.mjs` (`npm pack` + tarball smoke verified); requires `npm login`/token first — do not publish without explicit go.
 3. **GitHub Release v0.1.0**: tag + attach `dist/tideforge` binary after approval.
 4. **Announce** on HN / Reddit / X / MCP directories.
@@ -76,10 +78,10 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"js
 **Show HN title:** Show HN: Tideforge – procedural 3D assets from TypeScript, zero deps, one binary
 
 **Show HN body:**
-I built Tideforge because I wanted coding agents (and myself) to make 3D props without dragging in Blender, Python, or a browser stack. A recipe is one self-contained TS file: primitives/lathes/lofts/tubes → GLB/glTF/OBJ/STL/PLY. Default output is one line of stats plus actionable diagnostics (winding, normals, budgets, missing UVs); when you ask for eyes it renders a default 2K image of four 1K angles (`views.png`), any arbitrary angle or recipe camera via `view` (exported as glTF cameras), and a hero, turnaround and wireframe/normals/albedo/UV diagnostics on demand. It also ships a stdio MCP server, a compact skill for Claude Code/Codex/OpenCode, and a gated lessons loop. There is a ~105 MB single binary built with Bun compile (no Node needed), or run the TS directly on Node 22.18+. Proof asset: a 72-part sloop hull verified with a C++ glTF loader. Source, benchmarks, roadmap and honest limits in the README — feedback welcome.
+I built Tideforge because I wanted coding agents (and myself) to make 3D props without dragging in Blender, Python, or a browser stack. A recipe is one self-contained TS file: primitives/lathes/lofts/tubes → GLB/glTF/OBJ/STL/PLY. Default output is one line of stats plus actionable diagnostics (winding, normals, budgets, missing UVs); when you ask for eyes it renders a default 2K image of four 1K angles (`views.png`), any arbitrary angle or recipe camera via `view` (exported as glTF cameras), and a hero, turnaround and wireframe/normals/albedo/UV diagnostics on demand. Agents get 8 focused skills — including a look-before-you-model ritual (fetch 3–6 real reference images, view them, reduce the object to simple primitives, compare renders back), `tideforge new` templates (prop/furniture/vehicle/building/character) and a one-command `tideforge quick` loop (check + GLB + fast 1K views + inspect, terse `next:` hint) — plus a stdio MCP server and a gated lessons loop. There is a ~105 MB single binary built with Bun compile (no Node needed), or run the TS directly on Node 22.18+; a ≤20 MB tiny binary is the next milestone. Proof asset: a 72-part sloop hull verified with a C++ glTF loader. Source, benchmarks, roadmap and honest limits in the README — feedback welcome.
 
 **Short post:**
-Tideforge: code in, 3D asset out. Zero-dep TS recipes → GLB/glTF/OBJ/STL/PLY + 2K four-angle default previews + arbitrary view/camera `view` + gremlin fixes + MCP server + single binary. Built for agents and humans. 72-part sloop in ~0.2s, 53 tests green. MIT.
+Tideforge: code in, 3D asset out. Zero-dep TS recipes → GLB/glTF/OBJ/STL/PLY + 2K four-angle default previews + arbitrary view/camera `view` + gremlin fixes + 8 agent skills + `new`/`quick` loop + MCP server + single binary. Built for agents and humans. 72-part sloop in ~0.2s, 59 tests green. MIT.
 
 **Reddit r/threejs / r/gamedev title:** Tideforge – open-source procedural 3D assets from TS recipes (no Blender/Python, MCP + single binary)
 
@@ -87,7 +89,7 @@ Tideforge: code in, 3D asset out. Zero-dep TS recipes → GLB/glTF/OBJ/STL/PLY +
 
 - Hacker News (Show HN), Reddit (r/threejs, r/gamedev, r/proceduralgeneration), X/Twitter with hero + diagnostics image, LinkedIn short post.
 - MCP directories (e.g. awesome-mcp-servers, Smithery/Pulse listings) — submit `tideforge mcp` with tool list.
-- Agent-skill directories / awesome-agent-skills; add `skills/tideforge/SKILL.md`.
+- Agent-skill directories / awesome-agent-skills; add `skills/tideforge/` (8 focused skills, front door `tideforge`).
 - npm + GitHub releases with prebuilt binaries (`dist/tideforge` Linux x64; note size ~105 MB and macOS/Windows build instructions via `scripts/build-binary.mjs`).
 - Relevant awesome lists: procedural-generation, creative-coding, typescript-3d.
 
