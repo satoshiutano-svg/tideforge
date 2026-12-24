@@ -7,7 +7,7 @@ description: Build any procedural 3D asset (prop, furniture, vehicle, character,
 
 One self-contained TS recipe → game-ready GLB (+ glTF/OBJ/STL/PLY) + CPU previews + fixes.
 Binary `tideforge` (repo: `./dist/tideforge`; source: `node src/cli.ts`).
-System blueprint: `BLUEPRINT.md` · roadmap: `ROADMAP.md`.
+Docs: `README.md` · `docs/CLI.md` · `docs/API.md`.
 
 ## Fast path (follow it, don't improvise)
 
@@ -25,7 +25,7 @@ System blueprint: `BLUEPRINT.md` · roadmap: `ROADMAP.md`.
 - Fix errors before judging renders. Never dump `manifest.json`, `report.json`, GLB or base64 into context.
 - Same error 3 times → stop and report the exact command + stderr as BLOCKED.
 - Never commit, push, publish or delete user files unless the user explicitly says yes.
-- Reference images live in `/tmp/opencode/refs/<name>/` only and are never committed.
+- Reference images live in `/tmp/tideforge-refs/<name>/` only and are never committed.
 - Exit codes: 0 ok · 1 asset/check/regression failure · 2 usage/IO error.
 
 ## Commands
@@ -50,4 +50,4 @@ System blueprint: `BLUEPRINT.md` · roadmap: `ROADMAP.md`.
 | `tideforge-workflow` | Exact command loop, token discipline, finish checklist and report template |
 | `tideforge-mcp` | Setting up or calling Tideforge over MCP |
 
-Every skill, this file and `BLUEPRINT.md` are updated together with the code (tests check drift).
+Skills are embedded in the CLI (`src/skills-data.ts`) — run `npm run skills:sync` after editing any file in `skills/`.

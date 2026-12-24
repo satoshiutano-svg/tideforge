@@ -1,7 +1,7 @@
 // Sloop hull — Tideforge proof asset.
-// Rebuilt from Isla Calavera's procedural sloop_hull (src/lib/threeModels/ships.ts)
-// using the original hull loft parameters and palette, with clean rigging,
-// sheer-following cap rails and deck-grounded fittings.
+// A procedural Caribbean sloop hull: lofted oak hull, teak deck, stern cabin,
+// helm wheel, mast with crow's nest, cannons, rigging and anchor, with clean
+// rigging, sheer-following cap rails and deck-grounded fittings.
 //
 //   node src/cli.ts build recipes/sloop_hull.ts
 
@@ -29,7 +29,7 @@ import {
 } from "tideforge";
 
 // ---------------------------------------------------------------------------
-// Hull shape (same parameters as Isla's createLoftedHullGeometry)
+// Hull shape (lofted hull cross-sections)
 // ---------------------------------------------------------------------------
 
 const LENGTH = 12.6;
@@ -527,7 +527,7 @@ export default defineAsset({
   name: "sloop_hull",
   title: "Sloop Hull",
   description:
-    "Caribbean sloop hull rebuilt from Isla Calavera's procedural ship recipe: lofted oak hull, teak deck, stern cabin with warm windows and lantern, helm wheel, cargo hatch, mast with crow's nest, deck cannons, rigging and bow anchor.",
+    "Procedural Caribbean sloop hull: lofted oak hull, teak deck, stern cabin with warm windows and lantern, helm wheel, cargo hatch, mast with crow's nest, deck cannons, rigging and bow anchor.",
   units: "meters",
   background: "#0d1a26",
   palette: {

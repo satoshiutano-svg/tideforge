@@ -42,10 +42,7 @@
     "licenses",
     "recipes",
     "examples",
-    "AGENTS.md",
-    "BLUEPRINT.md",
-    "TEST_PROMPTS.md",
-    "ROADMAP.md"
+    "docs"
   ],
   "scripts": {
     "build": "node src/cli.ts build",
@@ -56,7 +53,6 @@
     "skills:sync": "node scripts/sync-skills.mjs",
     "textures:sync": "node scripts/sync-textures.mjs",
     "binary": "node scripts/build-tiny.mjs",
-    "binary:bun": "node scripts/build-binary.mjs",
     "parity": "node scripts/parity-tiny.mjs",
     "build:npm": "node scripts/build-npm.mjs",
     "prepack": "node scripts/build-npm.mjs",

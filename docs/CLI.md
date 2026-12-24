@@ -1,0 +1,229 @@
+# Tideforge CLI reference
+
+Run from a clone with `node src/cli.ts <command>` (Node.js ≥ 22.18, zero dependencies) or use the built binary as `tideforge <command>` / `./dist/tideforge <command>`.
+
+## Commands
+
+```
+tideforge new <name> [--template T] [--out DIR]  Starter recipe (prop|furniture|vehicle|building|character)
+tideforge quick <recipe.ts> [options]        Check + GLB + fast 1K views.png + inspect, terse with next: hint
+tideforge build <recipe.ts...> [options]     Build asset(s). Default writes GLB + manifest.json only.
+tideforge view <recipe.ts> [options]         Render one angle or a recipe camera preset to PNG
+tideforge check <recipe.ts...> [--json]      Compile + validate, write nothing
+tideforge inspect <file...> [--json] [--ascii]  Diagnose .glb .gltf .obj .stl .ply
+tideforge compare <before> <after> [--json]  Diff two builds (dir or manifest.json); exit 1 on regression
+tideforge mcp                                Start stdio MCP server
+tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
+tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
+tideforge --help | --version
+```
+
+### `new`
+
+`--template prop|furniture|vehicle|building|character` (default `prop`), `--out DIR` (default `recipes/`). The name must match `[a-zA-Z0-9][a-zA-Z0-9_-]*`; an existing file is never overwritten (exit 1); an unknown template exits 2. Output is one line: `ok created recipes/<name>.ts (<template> template) → next: tideforge quick recipes/<name>.ts`.
+
+### `quick`
+
+Options: `--out DIR` (default `out/<name>`), `--against PATH` (regression check), `--json`, `-q`.
+
+Compiles, writes the GLB + manifest, renders the fast 1024² four-angle `views.png` and inspects the written GLB, printing three terse lines: `ok <name> Nt Nv KB Np Nm Ns → dir`, `out <glb> + <views.png> (1024px fast)`, `next: …`. On a check/regression failure it prints the gremlin lines plus `next: fix TFxxx …` and exits 1; usage/IO errors exit 2. `--json` returns one compact object (`ok, name, out, files, stats, bounds, gremlins, comparison?, next, ms`).
+
+### `build` options
+
+| Option | Meaning |
+| --- | --- |
+| `--out DIR` | Output dir (default `out/<name>`; with multiple recipes, `DIR/<recipe>`). |
+| `--format LIST` | `glb,gltf,obj,stl,ply` or `all` (default `glb`). |
+| `--preview LIST` | `views,hero,sheet,diag` or `all` (default none; bare `--preview` = `views`, the 2K four-angle sheet). |
+| `--views-size N` | Overall edge of `views.png` in px, 512–4096 (default 2048; `--fast` 1024). |
+| `--ascii` | Print a compact ASCII preview. |
+| `--report` | Write `report.json` (gremlins, fixes, heaviest parts, formats, timings). |
+| `--against PATH` | Compare with a previous build dir or `manifest.json`; exit 1 on new failing checks. |
+| `--json` | Print one compact JSON object. |
+| `--fast` | Lower preview quality for speed (`ssaa=1`, smaller hero/tiles, 1K views). |
+| `--ssaa N` / `--hero-ssaa N` / `--hero-size N` / `--sheet-tile WxH` | Preview quality/size controls. |
+| `--no-ssao` | Disable ambient occlusion in beauty/clay previews. |
+| `--home DIR` | Lessons store dir (default `~/.tideforge`, or `TIDEFORGE_HOME`). |
+| `-q, --quiet` | Exit code only. |
+
+### `view` options
+
+| Option | Meaning |
+| --- | --- |
+| `--azimuth LIST` | Azimuth in degrees, comma list (default `-35`; e.g. `-35,55,145,235`). |
+| `--elevation N` | Elevation in degrees, -89..89 (default 19). |
+| `--fov N` | Vertical FOV in degrees (default 30; recipe cameras keep their own). |
+| `--size N` | Square output edge 64–4096 (default 1024). |
+| `--camera NAME` | Render a recipe `views` preset (eye/target/fov) instead of azimuth/elevation. |
+| `--mode MODE` | `beauty`, `wireframe`, `normals`, `albedo`, `uv`, `clay` (default `beauty`). |
+| `--no-ground` | Omit the studio floor/shadow in beauty mode. |
+| `--fast` | `ssaa=1` + faster PNG encoding. |
+| `--out DIR` / `--json` / `-q` | Output dir (default `out/<name>`) / one JSON object / exit code only. |
+
+`view` writes `view_az<az>_el<el>.png` per angle or `view_<camera>.png` for a preset and prints one terse line per file: `ok lantern view az 120 el 30 1024x1024 1.20s → out/lantern/view_az120_el30.png`.
+
+## Output and exit codes
+
+`0` ok · `1` asset/check/regression failure · `2` usage or IO error. Default stdout is one line: `ok name Nt Nv KB Ns → path`; issues print as compact `err|warn TFxxx … | fix: …` lines. Extra files print on one `out dir: …` line.
+
+## Previews and diagnostics
+
+`--preview` (equivalent to `--preview views`) renders the default preview, **`views.png`**:
+
+- `views.png` — **2K (2048×2048)** 2×2 sheet of four 1K orbit renders (azimuths −35°, 55°, 145°, 235° at 19° elevation) with small corner labels. `--views-size N` sets the overall edge; `--fast` halves it to 1024² (four 512² tiles).
+- `--preview all` renders `views.png` plus:
+  - `hero.png` — 1024² beauty shot with SSAO, soft shadow, reflections, texture detail.
+  - `sheet.png` — 6-view turnaround (three-quarter, front, right, back, left, top) with header/stats.
+  - `diagnostics.png` — 2×2 **wireframe / normals / albedo / UV checker** sheet for quick sanity checks (flat modes don't need supersampling).
+- `tideforge view recipe.ts --azimuth 120 --elevation 30 --mode wireframe` — one arbitrary-angle PNG (or a comma list of azimuths) without a full build; `--camera NAME` renders a recipe `views` preset; `--mode` also takes `beauty`, `normals`, `albedo`, `uv`, `clay`.
+- `--ascii` — compact shaded ASCII preview (64 columns default, 48 with `--fast`).
+
+`tideforge quick` renders this sheet in fast 1K mode (1024²) together with the GLB and inspect in one command. `view` renders any single angle or recipe camera preset without a full build.
+
+Previews render in parallel worker processes: whole-image workers for hero/sheet/diagnostics, and four hidden `__views_tile` workers whose raw RGBA tiles are composed into `views.png` in the parent (`--preview all` costs roughly the slowest image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Textures are sampled through cached procedural mip chains (256 → 32), SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
+
+## Inspect and gremlin codes
+
+`inspect` works on every supported format: GLB, glTF (+ external `.bin` or data URI), OBJ (+ `.mtl`), binary/ASCII STL, binary/ASCII PLY. It checks container structure, accessors, node graph, indices, normals, winding, degenerates, bounds and budgets, and reports materials, top parts, sha256 and optional ASCII.
+
+Stable gremlin codes: `TF001` non-finite · `TF002` empty geometry · `TF003` bad container · `TF010` non-unit normal · `TF011` degenerate triangle · `TF012` index out of range · `TF013` winding mismatch (warn) · `TF014` bad accessor · `TF015` bad structure · `TF016` bad node graph · `TF018` bad material · `TF020`–`TF023` budgets (tris/bytes/parts/max-dim) · `TF030` tiny · `TF031` flat · `TF032` huge · `TF040` missing normals · `TF041` no materials (info) · `TF042` unused material (info) · `TF043` alpha material (info) · `TF044` duplicate material name · `TF045` texture without UVs.
+
+## Agent workflow
+
+```bash
+tideforge skill                     # list the 8 focused skills (name, description, line count)
+tideforge skill tideforge-reference # print one skill (front door: tideforge)
+tideforge skill --install           # write all 8 skills for Claude Code, Codex, OpenCode user skill dirs
+tideforge skill --install tideforge tideforge-reference   # install only selected skills
+# or copy skills/<name>/SKILL.md into your project's .agents/skills/<name>/
+```
+
+The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically in the CLI/binary (`src/skills-data.ts`, regenerated with `npm run skills:sync`):
+
+| Skill | Use when |
+| --- | --- |
+| `tideforge` | Front door / router: fast path, hard rules, command sheet, skill map |
+| `tideforge-reference` | Look-before-you-model ritual: fetch 3–6 real web images, view them all, write the reference block, reduce to 3–6 primitives, compare renders back |
+| `tideforge-recipe` | Writing/editing a recipe: API one-pager, shape patterns, clean-geometry rules |
+| `tideforge-materials` | Picking colors/roughness/metallic/textures; copy-paste PBR palette presets |
+| `tideforge-look` | Reading `views.png`, choosing `view` angles/modes, camera presets, stop rule |
+| `tideforge-debug` | Any `TFxxx` gremlin → cause → fix, budget cuts, winding/normals, 3-strike rule |
+| `tideforge-workflow` | Command loop, token discipline, finish checklist, report template |
+| `tideforge-mcp` | MCP config snippets, tool map, compact call order |
+
+Typical agent loop: load `tideforge` + the needed skill → fetch and view 3–6 reference images → `tideforge new <name> --template <t>` → edit the recipe → `tideforge quick recipes/<name>.ts` → open `views.png`, compare with the references, fix the biggest mismatch (≤3 passes) → report honestly.
+
+### MCP server
+
+Stdio, newline-delimited JSON-RPC 2.0, zero dependencies:
+
+```jsonc
+// Claude Code (.mcp.json) / OpenCode (opencode.json: "mcp": {"tideforge": {"type":"local","command":["tideforge","mcp"],"enabled":true}})
+{ "mcpServers": { "tideforge": { "command": "tideforge", "args": ["mcp"] } } }
+```
+
+```toml
+# Codex (~/.codex/config.toml)
+[mcp_servers.tideforge]
+command = "tideforge"
+args = ["mcp"]
+```
+
+Tools: `tideforge_skill` (list the 8 skills or fetch one), `tideforge_build`, `tideforge_view`, `tideforge_check`, `tideforge_inspect`, `tideforge_compare`, `tideforge_api`, `tideforge_lessons`. Results are compact JSON (stats/files/gremlins/ASCII on request) so agents don't burn context on full manifests. Approval of lessons is intentionally **not** exposed over MCP — only a human runs `tideforge learn approve`.
+
+Token-saving loop: `tideforge new` → `tideforge quick recipe.ts` (3 lines + `next:` hint) → fix gremlins from their `fix:` hints → open the one `views.png` → `tideforge view` only for a close-up or another angle → `--against prevDir` before changing an approved asset.
+
+### Gated lessons loop
+
+```bash
+tideforge learn add "Prefer tubes <= 8 segments for rigging"
+tideforge learn eval                          # deterministic smoke asset + recipes/*.ts
+tideforge learn approve L1                    # user-only; fails if eval failed
+tideforge learn prompt                        # active rules for agent prompts
+tideforge learn revert 0                      # restore an earlier version snapshot
+```
+
+Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/history/vN.json`; version bumps on every approve/revert, history stays linear and reversible. `tideforge_lessons` MCP tool can list, add candidates, and evaluate, but not promote.
+
+## Single binary
+
+`npm run binary` (`node scripts/build-tiny.mjs`) bundles the CLI once with Bun, then embeds it in **QuickJS 2025-09-13** (vendored under `native/quickjs/`, MIT) together with a small portable C host (`native/host.c`, `native/prelude.js`). Output `dist/tideforge` is one **~3 MB** executable (static on Linux) that:
+
+- runs all commands (`new/quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
+- loads external TypeScript recipes with its own TS type stripper for the recipe subset (Node source uses `module.stripTypeScriptTypes`);
+- spawns parallel preview/tile workers by re-executing itself, and speaks MCP over stdio;
+- produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output and pixel-identical previews to Node source (checked by `npm run parity`).
+
+Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four.
+
+Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (measured 3.06 MB on Linux x64), `check` ≤ 1 s, default sloop build ≤ 2 s, `view --size 256 --fast` ≤ 5 s.
+
+## Project layout
+
+```
+src/core.ts        math, color, textures, materials, scene DSL, compiler, camera presets, quatLookAt
+src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, flat/merge helpers
+src/formats.ts     GLB/glTF(+embedded PNG textures + cameras), OBJ/MTL, STL, PLY, format readers
+src/texture-data.ts generated base64 PNGs for the 5 procedural textures (npm run textures:sync)
+src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snapshot compare
+src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
+src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
+src/build.ts       recipe loader, build pipeline, parallel preview workers, manifest/report, check, custom views
+src/cli.ts         terse CLI (new, quick, build, view, check, inspect, compare, mcp, skill, learn)
+src/mcp.ts         skill catalog/installer, stdio MCP server, API reference
+src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm run skills:sync)
+src/templates.ts   starter recipes for tideforge new (prop, furniture, vehicle, building, character)
+src/learn.ts       gated lesson store, eval suite, versioned approve/revert
+src/index.ts       public API surface (recipes import from "tideforge")
+native/quickjs/    vendored QuickJS 2025-09-13 (MIT) — JS engine for the tiny binary
+native/host.c      portable C host (POSIX + Win32): fs, sha256, zlib, spawn, stdin, event loop
+native/prelude.js  Node API shims + TS recipe stripper embedded before the CLI bundle
+scripts/build-tiny.mjs     tiny binary builder (bun bundle + QuickJS + C host → dist/tideforge)
+scripts/parity-tiny.mjs    Node ↔ tiny parity suite (outputs, commands, workers, MCP, gates)
+scripts/build-npm.mjs      npm package bundler (dist/npm/cli.js + index.js)
+scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
+scripts/sync-textures.mjs  regenerates src/texture-data.ts from texturePattern + encodePng
+skills/            8 focused agent skills (front door skills/tideforge/SKILL.md), embedded byte-identically in src/skills-data.ts
+recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
+examples/lantern.ts        small prop with emissive glass, textures and camera presets
+examples/garden_bench.ts   furniture with merged slats + iron frame
+docs/CLI.md        this file
+docs/API.md        recipe API reference
+docs/media/        README renders (turntable GIF, views, hero, turnaround, diagnostics, gallery)
+licenses/Lato-OFL.txt      license for the embedded preview font
+tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
+tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
+tests/agent.test.ts        skills/content contracts, templates/new, quick, MCP, CLI, learn gating
+```
+
+## Development
+
+Requires Node.js ≥ 22.18 (CI runs 22.18, 24 and 26):
+
+```bash
+node --test tests/*.test.ts
+npm run skills:sync                         # after editing any skills/<name>/SKILL.md
+npm run textures:sync                       # after editing texturePattern or encodePng
+npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
+npm run parity -- --gates                   # 14 Node ↔ tiny parity checks + size/speed gates
+
+node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
+node src/cli.ts quick examples/lantern.ts
+node src/cli.ts view examples/lantern.ts --camera closeup
+node src/cli.ts inspect out/sloop_hull/sloop_hull.glb
+```
+
+Clean-environment check for the tiny binary:
+
+```bash
+env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build recipes/sloop_hull.ts --format all --preview all --report --ascii
+```
+
+## Honest limits
+
+- The renderer is a CPU rasterizer (no PBR image-based lighting, no runtime lights beyond the fixed studio rig, no shadows across transparent parts); previews are for validation and presentation, not offline film rendering.
+- Procedural textures are tileable greyscale patterns chosen by name; recipes cannot upload arbitrary image files.
+- Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
+- Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats in the parity suite; preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
+- Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet.
+- The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI.

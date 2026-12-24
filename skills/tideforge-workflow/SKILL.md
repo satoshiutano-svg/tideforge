@@ -39,7 +39,7 @@ description: Tideforge command loop, token discipline, finishing checklist and f
 
 - [ ] `tideforge quick recipes/<name>.ts` exits 0 (no `err` gremlins; warnings understood).
 - [ ] `out/<name>/views.png` compared with the reference images; biggest mismatches fixed or named honestly.
-- [ ] Reference block comment at the top of the recipe; refs only in `/tmp/opencode/refs/<name>/`.
+- [ ] Reference block comment at the top of the recipe; refs only in `/tmp/tideforge-refs/<name>/`.
 - [ ] Budget explicit in the recipe (`triangles`, `bytes`, `parts`, optional `maxDimension`).
 - [ ] Asset in metres, Y-up, front +Z, feet on y=0, unique part names, palette keys all used.
 - [ ] If the asset changed: `--against` diff clean (no new failing checks).

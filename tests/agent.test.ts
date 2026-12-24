@@ -67,7 +67,7 @@ test("learn loop gates approval on eval and is versioned + reversible", async ()
   }
 });
 
-test("skills: 8 files embedded byte-identically with line budgets; blueprint/roadmap drift guards", () => {
+test("skills: 8 files embedded byte-identically with line budgets and content contracts", () => {
   assert.deepEqual([...SKILL_NAMES], [
     "tideforge",
     "tideforge-reference",
@@ -103,7 +103,7 @@ test("skills: 8 files embedded byte-identically with line budgets; blueprint/roa
   assert.match(front, /tideforge mcp/);
   assert.match(front, /tideforge learn/);
   assert.match(SKILLS["tideforge-reference"].content, /3–6/);
-  assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/opencode\/refs/);
+  assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/tideforge-refs/);
   assert.match(SKILLS["tideforge-reference"].content, /REFERENCE/);
   assert.match(SKILLS["tideforge-recipe"].content, /defineAsset/);
   assert.match(SKILLS["tideforge-materials"].content, /roughness/);
@@ -115,25 +115,6 @@ test("skills: 8 files embedded byte-identically with line budgets; blueprint/roa
   const catalog = skillCatalog();
   assert.equal(catalog.length, 8);
   for (const s of catalog) assert.ok(s.description.length > 20 && s.lines > 10);
-
-  // Blueprint drift: every skill, CLI command, MCP tool, source module and script is mapped.
-  const bp = fs.readFileSync(path.join(ROOT, "BLUEPRINT.md"), "utf8");
-  for (const name of SKILL_NAMES) assert.ok(bp.includes("`" + name + "`"), `BLUEPRINT.md missing skill ${name}`);
-  for (const cmd of ["new", "quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn"]) {
-    assert.ok(bp.includes(`tideforge ${cmd}`), `BLUEPRINT.md missing command ${cmd}`);
-  }
-  for (const tool of ["tideforge_skill", "tideforge_api", "tideforge_build", "tideforge_view", "tideforge_check", "tideforge_inspect", "tideforge_compare", "tideforge_lessons"]) {
-    assert.ok(bp.includes(tool), `BLUEPRINT.md missing tool ${tool}`);
-  }
-  for (const f of fs.readdirSync(path.join(ROOT, "src")).filter((n) => n.endsWith(".ts"))) {
-    assert.ok(bp.includes(`src/${f}`), `BLUEPRINT.md missing src/${f}`);
-  }
-  for (const f of fs.readdirSync(path.join(ROOT, "scripts"))) {
-    assert.ok(bp.includes(`scripts/${f}`), `BLUEPRINT.md missing scripts/${f}`);
-  }
-  const roadmap = fs.readFileSync(path.join(ROOT, "ROADMAP.md"), "utf8");
-  assert.match(roadmap, /Phase A2/);
-  assert.match(roadmap, /Phase F/);
 });
 
 test("skill installer writes all 8 skills for claude, codex and opencode", () => {

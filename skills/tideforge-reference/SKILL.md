@@ -12,7 +12,7 @@ Works in any agent: use your image-search / web-search / fetch / open-image tool
 
 - Search for the subject plus: `reference`, `3/4 view`, `side profile`, `front view`, `top view`, `dimensions`, `isolated`.
 - Pick 3–6 clear, well-lit images with plain backgrounds. Required coverage: one 3/4 front, one side/profile, one top or close-up detail. Add one rear or alternate angle if it exists.
-- Save them to `/tmp/opencode/refs/<name>/ref1.jpg` … `ref6.jpg`. Never put reference images in the repo, never commit them.
+- Save them to `/tmp/tideforge-refs/<name>/ref1.jpg` … `ref6.jpg`. Never put reference images in the repo, never commit them.
 - No image search tool? Use web search to find image URLs, fetch them to that folder, then view the files.
 - Web and images unavailable? Write the block from the best knowledge you have, mark `assumed: true`, and continue — do not stall.
 

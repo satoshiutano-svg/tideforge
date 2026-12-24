@@ -1,6 +1,6 @@
 // Minimal, dependency-free glTF 2.0 binary (.glb) writer.
-// Emits the subset Isla Calavera's C++ GltfLoader and standard glTF viewers
-// consume: named node hierarchy (TRS), indexed triangle meshes with POSITION +
+// Emits the subset standard glTF viewers and C++ loaders consume: named node
+// hierarchy (TRS), indexed triangle meshes with POSITION +
 // NORMAL + uint16/uint32 indices, and metallic-roughness PBR materials.
 
 import * as fs from "node:fs";
