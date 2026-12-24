@@ -6,6 +6,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  DEG,
   type CompiledAsset,
   type CompiledNode,
   type CompiledPart,
@@ -20,6 +21,7 @@ import {
   mat4Multiply,
   normalMatrix,
   parseColor,
+  quatLookAt,
   rgbToHex,
   texturePattern,
   transformPoint,
@@ -82,10 +84,21 @@ export interface GltfMesh {
 export interface GltfNode {
   name: string;
   mesh?: number;
+  camera?: number;
   translation?: [number, number, number];
   rotation?: [number, number, number, number];
   scale?: [number, number, number];
   children?: number[];
+}
+
+export interface GltfCamera {
+  name: string;
+  type: "perspective";
+  perspective: {
+    yfov: number;
+    znear: number;
+    zfar?: number;
+  };
 }
 
 export interface GltfDocument {
@@ -93,6 +106,7 @@ export interface GltfDocument {
   scene: 0;
   scenes: Array<{ name: string; nodes: number[] }>;
   nodes: GltfNode[];
+  cameras?: GltfCamera[];
   meshes: GltfMesh[];
   materials: GltfMaterial[];
   accessors: GltfAccessor[];
@@ -374,6 +388,32 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
   const rootIndex = emitNode(asset.root);
   if (rootIndex !== 0) throw new Error("internal error: root node must be index 0");
   doc.scenes[0].nodes = [rootIndex];
+
+  // Recipe camera presets -> glTF cameras + scene nodes (viewable in any glTF viewer).
+  if (asset.views.length > 0) {
+    doc.cameras = [];
+    for (const view of asset.views) {
+      const cameraIndex = doc.cameras.length;
+      doc.cameras.push({
+        name: `view_${view.name}`,
+        type: "perspective",
+        perspective: {
+          yfov: Number((view.fov * DEG).toFixed(6)),
+          znear: 0.05,
+          zfar: 2000,
+        },
+      });
+      const q = quatLookAt(view.eye, view.target);
+      const nodeIndex = doc.nodes.length;
+      doc.nodes.push({
+        name: `view_${view.name}`,
+        camera: cameraIndex,
+        translation: [cleanZero(view.eye[0]), cleanZero(view.eye[1]), cleanZero(view.eye[2])],
+        rotation: [cleanZero(q[0]), cleanZero(q[1]), cleanZero(q[2]), cleanZero(q[3])],
+      });
+      doc.scenes[0].nodes.push(nodeIndex);
+    }
+  }
 
   if (extensionsUsed.size > 0) doc.extensionsUsed = [...extensionsUsed].sort();
 

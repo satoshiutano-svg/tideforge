@@ -121,6 +121,52 @@ export function quatFromTo(from: Vec3, to: Vec3): Quat {
 }
 
 /**
+ * Quaternion for a camera at `eye` looking at `target` (Y-up).
+ * glTF and Tideforge cameras look down local -Z with local +Y up.
+ */
+export function quatLookAt(eye: Vec3, target: Vec3, up: Vec3 = [0, 1, 0]): Quat {
+  const f = normalize(sub(target, eye));
+  let r = cross(f, up);
+  if (length(r) < 1e-6) r = cross(f, [0, 0, 1]);
+  if (length(r) < 1e-6) r = [1, 0, 0];
+  r = normalize(r);
+  const u = normalize(cross(r, f));
+  const z = scale(f, -1);
+  // Rotation matrix columns: right, up, back (= -forward).
+  const m00 = r[0], m10 = r[1], m20 = r[2];
+  const m01 = u[0], m11 = u[1], m21 = u[2];
+  const m02 = z[0], m12 = z[1], m22 = z[2];
+  const trace = m00 + m11 + m22;
+  let qx: number, qy: number, qz: number, qw: number;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    qw = 0.25 * s;
+    qx = (m21 - m12) / s;
+    qy = (m02 - m20) / s;
+    qz = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    qw = (m21 - m12) / s;
+    qx = 0.25 * s;
+    qy = (m01 + m10) / s;
+    qz = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    qw = (m02 - m20) / s;
+    qx = (m01 + m10) / s;
+    qy = 0.25 * s;
+    qz = (m12 + m21) / s;
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    qw = (m10 - m01) / s;
+    qx = (m02 + m20) / s;
+    qy = (m12 + m21) / s;
+    qz = 0.25 * s;
+  }
+  return normalizeQuat([qx, qy, qz, qw]);
+}
+
+/**
  * Rotation matrix from Euler XYZ (radians), column-major in the upper 3x3.
  * Matches Three.js Euler order "XYZ": R = Rx * Ry * Rz.
  */
@@ -421,6 +467,21 @@ export const DEFAULT_BUDGET = {
   parts: 400,
 };
 
+/** Named camera preset: world-space eye + look-at target + vertical FOV. */
+export interface ViewPreset {
+  eye: Vec3;
+  target: Vec3;
+  /** Vertical field of view in degrees (default 45). */
+  fov?: number;
+}
+
+export interface ResolvedView {
+  name: string;
+  eye: Vec3;
+  target: Vec3;
+  fov: number;
+}
+
 export interface AssetSpec {
   /** Machine id; also the default file name. [a-zA-Z0-9_-] */
   name: string;
@@ -431,6 +492,8 @@ export interface AssetSpec {
   budget?: Budget;
   /** Preview backdrop hex; default "#0d1a26". */
   background?: string;
+  /** Named camera presets (hero angles, close-ups, interiors). */
+  views?: Record<string, ViewPreset>;
   build: () => SceneChild;
 }
 
@@ -678,12 +741,44 @@ export interface CompiledAsset {
   root: CompiledNode;
   parts: CompiledPart[];
   materials: ResolvedMaterial[];
+  views: ResolvedView[];
   bounds: Bounds;
   stats: AssetStats;
   budget: ResolvedBudget;
 }
 
 const IDENTITY_TRS: TRS = { t: [0, 0, 0], q: [0, 0, 0, 1], s: [1, 1, 1] };
+
+const DEFAULT_VIEW_FOV = 45;
+
+function resolveViews(input: AssetSpec["views"]): ResolvedView[] {
+  if (input === undefined) return [];
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("views: must be an object of { name: { eye, target, fov? } }");
+  }
+  const out: ResolvedView[] = [];
+  for (const [rawName, preset] of Object.entries(input)) {
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!name) throw new Error("views: camera name must be non-empty");
+    if (/[\u0000-\u001f]/.test(name)) throw new Error(`views.${name}: name contains control characters`);
+    if (!preset || typeof preset !== "object") throw new Error(`views.${name}: must be { eye, target, fov? }`);
+    const vec = (v: unknown, label: string): Vec3 => {
+      if (!Array.isArray(v) || v.length !== 3 || v.some((n) => typeof n !== "number" || !Number.isFinite(n))) {
+        throw new Error(`views.${name}.${label}: must be three finite numbers [x, y, z]`);
+      }
+      return [v[0] + 0, v[1] + 0, v[2] + 0];
+    };
+    const eye = vec(preset.eye, "eye");
+    const target = vec(preset.target, "target");
+    if (vec3Dist(eye, target) < 1e-6) throw new Error(`views.${name}: eye and target must differ`);
+    const fov = preset.fov ?? DEFAULT_VIEW_FOV;
+    if (typeof fov !== "number" || !Number.isFinite(fov) || fov <= 0 || fov >= 180) {
+      throw new Error(`views.${name}.fov: must be a number between 0 and 180 degrees`);
+    }
+    out.push({ name, eye, target, fov });
+  }
+  return out;
+}
 
 export function compileAsset(spec: AssetSpec): CompiledAsset {
   if (!spec || typeof spec !== "object") throw new Error("compileAsset: expected an asset spec");
@@ -835,6 +930,8 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
   const background = spec.background ?? "#0d1a26";
   parseColor(background, `${spec.name}.background`);
 
+  const views = resolveViews(spec.views);
+
   return {
     name: spec.name,
     title: spec.title ?? spec.name,
@@ -844,6 +941,7 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
     root,
     parts,
     materials,
+    views,
     bounds: { min, max, size, center },
     stats: {
       triangles,

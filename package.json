@@ -43,7 +43,8 @@
     "recipes",
     "examples",
     "AGENTS.md",
-    "TEST_PROMPTS.md"
+    "TEST_PROMPTS.md",
+    "ROADMAP.md"
   ],
   "scripts": {
     "build": "node src/cli.ts build",

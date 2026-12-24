@@ -98,6 +98,10 @@ export interface ViewOptions {
   lineWidth?: number;
   /** Screen-space ambient occlusion for beauty/clay renders (default true). */
   ssao?: boolean;
+  /** Fixed world-space camera eye (with `target`): bypasses azimuth/elevation auto-framing. */
+  eye?: Vec3;
+  /** Fixed world-space look-at point (with `eye`). */
+  target?: Vec3;
   /** @internal Render only output rows [y0, y1) (used for parallel tile/band rendering). */
   band?: [number, number];
 }
@@ -305,6 +309,24 @@ function makeCamera(
   if (dist < minDist) dist = minDist;
   const eye: Vec3 = [center[0] + dir[0] * dist, center[1] + dir[1] * dist, center[2] + dir[2] * dist];
   return { eye, center, forward, right, up, tanHalf, aspect };
+}
+
+/** Fixed camera from eye + target (no auto-framing); fov is the vertical FOV in degrees. */
+function makeFixedCamera(eye: Vec3, target: Vec3, fovDeg: number, aspect: number): Camera {
+  const forward = normalize([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
+  const rawRight = cross(forward, [0, 1, 0]);
+  const right: Vec3 = Math.hypot(rawRight[0], rawRight[1], rawRight[2]) < 1e-6 ? [1, 0, 0] : normalize(rawRight);
+  const up = normalize(cross(right, forward));
+  const tanHalf = Math.tan((Math.max(1, Math.min(179, fovDeg)) * DEG) / 2);
+  return {
+    eye: [eye[0], eye[1], eye[2]],
+    center: [target[0], target[1], target[2]],
+    forward,
+    right,
+    up,
+    tanHalf,
+    aspect,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -662,15 +684,18 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   const RHb = rBandY1 - rBandY0 + 1;
   const fov = opts.fov ?? 30;
   const fill = opts.fill ?? 0.84;
-  const camera = makeCamera(
-    prepared.bounds,
-    prepared.parts.map((p) => p.positions),
-    opts.azimuth ?? -35,
-    opts.elevation ?? 20,
-    fov,
-    W / H,
-    fill,
-  );
+  const camera =
+    opts.eye && opts.target
+      ? makeFixedCamera(opts.eye, opts.target, fov, W / H)
+      : makeCamera(
+          prepared.bounds,
+          prepared.parts.map((p) => p.positions),
+          opts.azimuth ?? -35,
+          opts.elevation ?? 20,
+          fov,
+          W / H,
+          fill,
+        );
   const largest = Math.max(prepared.bounds.size[0], prepared.bounds.size[1], prepared.bounds.size[2]);
   const groundY = prepared.bounds.min[1] - Math.max(1e-4, largest * 1e-4);
 
@@ -1604,6 +1629,123 @@ export function renderDiagnosticSheet(asset: CompiledAsset, opts: DiagnosticShee
     tracking: 0.07,
   });
   return { width: W, height: H, rgba: sheet };
+}
+
+// ---------------------------------------------------------------------------
+// Default four-angle views sheet (2x2 grid, 2048 square by default)
+// ---------------------------------------------------------------------------
+
+export interface ViewAngle {
+  label: string;
+  azimuth: number;
+  elevation: number;
+}
+
+/** Four evenly spaced three-quarter orbit views: every side in one 2x2 image. */
+export const VIEW_ANGLES: ViewAngle[] = [
+  { label: "01  AZ -35  EL 19", azimuth: -35, elevation: 19 },
+  { label: "02  AZ 55  EL 19", azimuth: 55, elevation: 19 },
+  { label: "03  AZ 145  EL 19", azimuth: 145, elevation: 19 },
+  { label: "04  AZ 235  EL 19", azimuth: 235, elevation: 19 },
+];
+
+export interface ViewsSheetOptions {
+  /** Overall square edge in pixels; split into a 2x2 grid. Default 2048. */
+  totalSize?: number;
+  ssaa?: number;
+  fov?: number;
+  ssao?: boolean;
+  /** Pre-rendered tiles (indexed like VIEW_ANGLES); skips rendering each tile. */
+  tiles?: Array<RenderedImage | undefined>;
+}
+
+/** Per-tile edge for an overall square edge (even split, min 256 px per tile). */
+export function viewsTileSize(totalSize: number): number {
+  return Math.max(256, Math.floor(Math.max(512, totalSize) / 2));
+}
+
+/** View options for one four-angle tile (shared by serial and worker paths). */
+export function viewsTileOptions(
+  index: number,
+  tileSize: number,
+  ssaa: number,
+  fov: number,
+  ssao: boolean,
+): ViewOptions {
+  const view = VIEW_ANGLES[index];
+  return {
+    width: tileSize,
+    height: tileSize,
+    azimuth: view.azimuth,
+    elevation: view.elevation,
+    fov,
+    fill: 0.86,
+    ssaa,
+    ground: true,
+    shadow: true,
+    ssao,
+  };
+}
+
+/** Render one tile of the four-angle views sheet. */
+export function renderViewsTile(
+  prepared: PreparedScene,
+  index: number,
+  tileSize: number,
+  ssaa: number,
+  fov: number,
+  ssao: boolean,
+): RenderedImage {
+  return renderViewPrepared(prepared, viewsTileOptions(index, tileSize, ssaa, fov, ssao));
+}
+
+/** Compose four rendered tiles into one 2x2 image with corner labels. */
+export function composeViewsSheet(tiles: RenderedImage[]): RenderedImage {
+  const first = tiles[0];
+  if (!first || tiles.length !== VIEW_ANGLES.length) {
+    throw new Error(`composeViewsSheet needs ${VIEW_ANGLES.length} tiles`);
+  }
+  const tileW = first.width;
+  const tileH = first.height;
+  const W = tileW * 2;
+  const H = tileH * 2;
+  const sheet = new Uint8Array(W * H * 4);
+  const scale = tileW >= 800 ? 2.2 : 1.4;
+  const pad = tileW >= 800 ? 18 : 9;
+  const chipH = Math.round(scale * 8) + (tileW >= 800 ? 22 : 12);
+  for (let i = 0; i < VIEW_ANGLES.length; i++) {
+    const tile = tiles[i];
+    const x0 = (i % 2) * tileW;
+    const y0 = Math.floor(i / 2) * tileH;
+    blitTile(sheet, W, H, tile, x0, y0);
+    const label = VIEW_ANGLES[i].label;
+    const textW = textWidth(label, scale, 0.08);
+    const chipX = x0 + pad;
+    const chipY = y0 + tileH - chipH - pad;
+    const chipW = Math.ceil(textW) + pad * 2 + 4;
+    fillRect(sheet, W, H, chipX, chipY, chipW, chipH, 7, 11, 16, 0.76);
+    fillRect(sheet, W, H, chipX, chipY, tileW >= 800 ? 4 : 3, chipH, 224, 169, 72, 0.95);
+    drawText(sheet, W, H, label, chipX + pad + 2, chipY + Math.round((chipH - Math.round(scale * 8)) / 2), {
+      scale,
+      color: [236, 242, 248],
+      tracking: 0.08,
+    });
+  }
+  return { width: W, height: H, rgba: sheet };
+}
+
+/** Render the default four-angle views sheet (2x2 grid, 2048x2048 by default). */
+export function renderViewsSheet(asset: CompiledAsset, opts: ViewsSheetOptions = {}): RenderedImage {
+  const ssaa = opts.ssaa ?? 2;
+  const fov = opts.fov ?? 30;
+  const ssao = opts.ssao ?? true;
+  const tileSize = viewsTileSize(opts.totalSize ?? 2048);
+  const allTiled = Boolean(opts.tiles && VIEW_ANGLES.every((_, i) => opts.tiles![i]));
+  const prepared = allTiled ? null : prepareScene(asset);
+  const tiles: RenderedImage[] = VIEW_ANGLES.map(
+    (_, i) => opts.tiles?.[i] ?? renderViewsTile(prepared!, i, tileSize, ssaa, fov, ssao),
+  );
+  return composeViewsSheet(tiles);
 }
 
 export interface AsciiOptions {

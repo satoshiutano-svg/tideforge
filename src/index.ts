@@ -2,7 +2,7 @@
 
 export {
   TAU, DEG, v3, add, sub, scale, dot, cross, length, vec3Dist, normalize, mix,
-  mat4Identity, mat4Multiply, normalizeQuat, quatMultiply, quatFromEulerXYZ, quatFromTo,
+  mat4Identity, mat4Multiply, normalizeQuat, quatMultiply, quatFromEulerXYZ, quatFromTo, quatLookAt,
   composeMatrix, transformPoint, transformDirection, normalMatrix, applyNormalMatrix,
   clamp, lerp, parseColor, rgbToHex, srgbToLinear, linearToSrgb, linearize, hexToLinear, hexToSrgb,
   defineAsset, group, part, at, place, compileAsset, isAssetDef, resolveMaterialSpec,
@@ -12,6 +12,7 @@ export type {
   Vec3, Mat4, Quat, TransformInput, Rgb, ColorInput, TextureKind, MaterialSpec, MaterialRef, Transform,
   GroupNode, PartNode, SceneNode, SceneChild, Budget, AssetSpec, AssetDef, AssetStats, Bounds,
   CompiledAsset, CompiledNode, CompiledPart, ResolvedMaterial, ResolvedBudget, TRS,
+  ViewPreset, ResolvedView,
 } from "./core.ts";
 
 export {
@@ -30,7 +31,7 @@ export {
   loadRawScene, parseGltfDocument, parseObj, parseMtl, parseStl, parsePly,
 } from "./formats.ts";
 export type {
-  GlbBuildResult, GltfDocument, FormatName, WrittenFormat, RawScene, RawPrimitive,
+  GlbBuildResult, GltfDocument, GltfCamera, FormatName, WrittenFormat, RawScene, RawPrimitive,
   RawMaterial, LoadedScene, BakedPart,
 } from "./formats.ts";
 
@@ -48,17 +49,20 @@ export type {
 export {
   encodePng, drawText, textWidth, renderHero, renderTurnaroundSheet, renderView,
   renderViewPrepared, prepareScene, renderDiagnosticSheet, renderAscii,
+  VIEW_ANGLES, viewsTileSize, viewsTileOptions, renderViewsTile, composeViewsSheet, renderViewsSheet,
 } from "./render.ts";
 export type {
   HeroOptions, RenderedImage, SheetOptions, ViewOptions, DiagnosticSheetOptions,
-  AsciiOptions, RenderMode, PreparedScene,
+  AsciiOptions, RenderMode, PreparedScene, ViewAngle, ViewsSheetOptions,
 } from "./render.ts";
 
 export {
   buildRecipe, buildAssetSpec, checkRecipe, loadRecipe, evaluateRecipeSource,
+  renderCustomViews, renderViewsTileWorker, viewsTotalSize, VIEW_MODES,
 } from "./build.ts";
 export type {
   AssetManifest, BuildOptions, BuildResult, BuildFiles, CheckOnlyResult, ManifestNode, PreviewKind,
+  CustomViewOptions, CustomViewResult, CustomViewFile,
 } from "./build.ts";
 
 export {

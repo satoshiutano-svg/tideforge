@@ -43,9 +43,18 @@ import {
   renderDiagnosticSheet,
   renderHero,
   renderTurnaroundSheet,
+  composeViewsSheet,
+  prepareScene,
+  renderViewPrepared,
+  renderViewsSheet,
+  renderViewsTile,
+  viewsTileSize,
+  type RenderMode,
+  type RenderedImage,
+  type ViewOptions,
 } from "./render.ts";
 
-export type PreviewKind = "hero" | "sheet" | "diag";
+export type PreviewKind = "views" | "hero" | "sheet" | "diag";
 
 export interface BuildOptions {
   /** Exact output directory; defaults to <cwd>/out/<asset.name>. */
@@ -58,6 +67,8 @@ export interface BuildOptions {
   sheetTile?: [number, number];
   ssaa?: number;
   heroSsaa?: number;
+  /** Overall square edge for views.png (default 2048, fast 1024). */
+  viewsSize?: number;
   /** Print/return a compact ASCII preview. */
   ascii?: boolean;
   /** Write report.json. */
@@ -75,6 +86,8 @@ export interface BuildOptions {
   serialPreviews?: boolean;
   /** @internal Pre-rendered previews (from buildRecipe's parallel stage). */
   preRenderedPreviews?: Partial<Record<PreviewKind, { timeMs: number }>>;
+  /** @internal Pre-rendered four-angle views sheet (from buildRecipe's parallel stage). */
+  preRenderedViews?: { timeMs: number };
   /** @internal Wall time spent in the parallel preview stage. */
   previewWallMs?: number;
 }
@@ -102,11 +115,14 @@ export interface AssetManifest {
     obj?: string;
     stl?: string;
     ply?: string;
+    views?: string;
     hero?: string;
     sheet?: string;
     diagnostics?: string;
     report?: string;
   };
+  /** Recipe camera presets (see `views` in defineAsset). */
+  views?: Array<{ name: string; eye: number[]; target: number[]; fov: number }>;
   bytes: number;
   sha256: string;
   bounds: { min: number[]; max: number[]; size: number[]; center: number[] };
@@ -230,6 +246,7 @@ export interface BuildFiles {
   obj?: string;
   stl?: string;
   ply?: string;
+  views?: string;
   hero?: string;
   sheet?: string;
   diagnostics?: string;
@@ -264,10 +281,17 @@ function normalizeFormats(formats: FormatName[] | undefined): FormatName[] {
 }
 
 export const PREVIEW_FILES: Record<PreviewKind, string> = {
+  views: "views.png",
   hero: "hero.png",
   sheet: "sheet.png",
   diag: "diagnostics.png",
 };
+
+/** Overall square edge for views.png (even 2x2 grid, 512..4096 px). */
+export function viewsTotalSize(opts: BuildOptions): number {
+  const n = Math.floor(Number(opts.viewsSize ?? (opts.fast ? 1024 : 2048)));
+  return Math.max(512, Math.min(4096, Number.isFinite(n) ? n : 2048));
+}
 
 /** Render one preview and write its PNG. Returns elapsed ms. */
 export function renderPreviewToFile(
@@ -282,7 +306,10 @@ export function renderPreviewToFile(
   const ssaa = Math.max(1, Math.min(4, Math.round(opts.ssaa ?? (fast ? 1 : 2))));
   const ssao = !opts.noSsao;
   const pngLevel = fast ? 1 : 4;
-  if (kind === "hero") {
+  if (kind === "views") {
+    const views = renderViewsSheet(asset, { totalSize: viewsTotalSize(opts), ssaa, ssao });
+    fs.writeFileSync(path.join(outDir, PREVIEW_FILES.views), encodePng(views.width, views.height, views.rgba, pngLevel));
+  } else if (kind === "hero") {
     const hero = renderHero(asset, { size: opts.heroSize ?? (fast ? 512 : 1024), ssaa: opts.heroSsaa ?? ssaa, ssao });
     fs.writeFileSync(path.join(outDir, PREVIEW_FILES.hero), encodePng(hero.width, hero.height, hero.rgba, pngLevel));
   } else if (kind === "sheet") {
@@ -316,7 +343,7 @@ export async function renderSinglePreview(
 ): Promise<{ file: string; timeMs: number }> {
   const { spec } = await loadRecipe(recipePath);
   const asset = compileAsset(spec);
-  const glbBytes = kind === "hero" ? 0 : buildGlb(asset).glb.byteLength;
+  const glbBytes = kind === "hero" || kind === "views" ? 0 : buildGlb(asset).glb.byteLength;
   const outDir = path.resolve(opts.outDir ?? path.join(process.cwd(), "out", asset.name));
   fs.mkdirSync(outDir, { recursive: true });
   const timeMs = renderPreviewToFile(asset, outDir, kind, glbBytes, opts);
@@ -329,15 +356,8 @@ interface PreviewChildResult {
   ms: number;
 }
 
-/** Spawn this same executable (binary or Node + cli.ts) to render one preview. */
-function spawnPreviewChild(recipePath: string, kind: PreviewKind, outDir: string, opts: BuildOptions): Promise<PreviewChildResult> {
-  const args = ["__preview", recipePath, kind, "--out", outDir];
-  if (opts.fast) args.push("--fast");
-  if (opts.ssaa !== undefined) args.push("--ssaa", String(opts.ssaa));
-  if (opts.heroSsaa !== undefined) args.push("--hero-ssaa", String(opts.heroSsaa));
-  if (opts.heroSize !== undefined) args.push("--hero-size", String(opts.heroSize));
-  if (opts.noSsao) args.push("--no-ssao");
-  if (opts.sheetTile) args.push("--sheet-tile", `${opts.sheetTile[0]}x${opts.sheetTile[1]}`);
+/** Spawn this same executable (binary or Node + cli.ts) with worker args. */
+function spawnWorker(args: string[]): Promise<{ ok: boolean; ms: number }> {
   const argv1 = process.argv[1];
   const scriptMode =
     typeof argv1 === "string" &&
@@ -352,7 +372,7 @@ function spawnPreviewChild(recipePath: string, kind: PreviewKind, outDir: string
     const done = (ok: boolean): void => {
       if (settled) return;
       settled = true;
-      resolve({ kind, ok, ms: Math.max(1, Math.round(performance.now() - started)) });
+      resolve({ ok, ms: Math.max(1, Math.round(performance.now() - started)) });
     };
     let child;
     try {
@@ -369,32 +389,107 @@ function spawnPreviewChild(recipePath: string, kind: PreviewKind, outDir: string
   });
 }
 
+/** Spawn one whole-image preview worker. */
+async function spawnPreviewChild(recipePath: string, kind: PreviewKind, outDir: string, opts: BuildOptions): Promise<PreviewChildResult> {
+  const args = ["__preview", recipePath, kind, "--out", outDir];
+  if (opts.fast) args.push("--fast");
+  if (opts.ssaa !== undefined) args.push("--ssaa", String(opts.ssaa));
+  if (opts.heroSsaa !== undefined) args.push("--hero-ssaa", String(opts.heroSsaa));
+  if (opts.heroSize !== undefined) args.push("--hero-size", String(opts.heroSize));
+  if (opts.noSsao) args.push("--no-ssao");
+  if (opts.sheetTile) args.push("--sheet-tile", `${opts.sheetTile[0]}x${opts.sheetTile[1]}`);
+  const res = await spawnWorker(args);
+  return { kind, ok: res.ok, ms: res.ms };
+}
+
+/** @internal Render one tile of views.png in a worker; writes raw RGBA to `<out>/views_tile_<index>.rgba`. */
+export async function renderViewsTileWorker(
+  recipePath: string,
+  index: number,
+  tileSize: number,
+  opts: BuildOptions,
+): Promise<{ file: string; timeMs: number }> {
+  const { spec } = await loadRecipe(recipePath);
+  const asset = compileAsset(spec);
+  const fast = opts.fast === true;
+  const ssaa = Math.max(1, Math.min(4, Math.round(opts.ssaa ?? (fast ? 1 : 2))));
+  const outDir = path.resolve(opts.outDir ?? path.join(process.cwd(), "out", asset.name));
+  fs.mkdirSync(outDir, { recursive: true });
+  const started = performance.now();
+  const tile = renderViewsTile(prepareScene(asset), index, tileSize, ssaa, 30, !opts.noSsao);
+  const file = path.join(outDir, `views_tile_${index}.rgba`);
+  fs.writeFileSync(file, tile.rgba);
+  return { file, timeMs: Math.round(performance.now() - started) };
+}
+
+/** Render the four views.png tiles in parallel workers and compose the PNG in the parent. */
+async function renderViewsParallel(
+  recipePath: string,
+  outDir: string,
+  opts: BuildOptions,
+): Promise<{ ok: boolean; timeMs: number }> {
+  const started = performance.now();
+  const total = viewsTotalSize(opts);
+  const tileSize = viewsTileSize(total);
+  const fast = opts.fast === true;
+  const ssaa = Math.max(1, Math.min(4, Math.round(opts.ssaa ?? (fast ? 1 : 2))));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tideforge-views-"));
+  try {
+    const jobs = [0, 1, 2, 3].map((i) => {
+      const args = ["__views_tile", recipePath, String(i), "--tile-size", String(tileSize), "--out", tmpDir, "--ssaa", String(ssaa)];
+      if (opts.noSsao) args.push("--no-ssao");
+      return spawnWorker(args);
+    });
+    const results = await Promise.all(jobs);
+    if (!results.every((r) => r.ok)) return { ok: false, timeMs: Math.round(performance.now() - started) };
+    const tiles: RenderedImage[] = [];
+    for (let i = 0; i < 4; i++) {
+      const raw = fs.readFileSync(path.join(tmpDir, `views_tile_${i}.rgba`));
+      if (raw.byteLength !== tileSize * tileSize * 4) return { ok: false, timeMs: Math.round(performance.now() - started) };
+      tiles.push({ width: tileSize, height: tileSize, rgba: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) });
+    }
+    const sheet = composeViewsSheet(tiles);
+    const png = encodePng(sheet.width, sheet.height, sheet.rgba, fast ? 1 : 4);
+    fs.writeFileSync(path.join(outDir, PREVIEW_FILES.views), png);
+    return { ok: true, timeMs: Math.round(performance.now() - started) };
+  } catch {
+    return { ok: false, timeMs: Math.round(performance.now() - started) };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export async function buildRecipe(recipePath: string, opts: BuildOptions = {}): Promise<BuildResult> {
   const { spec, resolvedPath } = await loadRecipe(recipePath);
   const previews = opts.preview ?? [];
   let preRenderedPreviews: Partial<Record<PreviewKind, { timeMs: number }>> | undefined;
+  let preRenderedViews: { timeMs: number } | undefined;
   let previewWallMs: number | undefined;
 
-  // Multi-preview builds render hero/sheet/diagnostics concurrently in worker
-  // processes (each is CPU-bound), so `--preview all` costs ~the slowest one.
+  // Previews render in parallel worker processes: whole images for hero/sheet/
+  // diagnostics, and four tile workers for the default four-angle views.png.
   const isWorker = process.env.TIDEFORGE_PREVIEW_CHILD === "1" || process.env.TIDEFORGE_SERIAL_PREVIEWS === "1";
-  if (previews.length > 1 && !opts.serialPreviews && !isWorker && os.availableParallelism() > 1) {
+  const wantsViews = previews.includes("views");
+  const wholePreviews = previews.filter((k) => k !== "views");
+  if ((previews.length > 1 || wantsViews) && !opts.serialPreviews && !isWorker && os.availableParallelism() > 1) {
     const outDir = path.resolve(opts.outDir ?? path.join(process.cwd(), "out", spec.name));
     fs.mkdirSync(outDir, { recursive: true });
     const started = performance.now();
-    const results = await Promise.all(previews.map((kind) => spawnPreviewChild(recipePath, kind, outDir, opts)));
+    const wholeJobs = wholePreviews.map((kind) => spawnPreviewChild(recipePath, kind, outDir, opts));
+    const viewsJob = wantsViews ? renderViewsParallel(recipePath, outDir, opts) : Promise.resolve(null);
+    const [results, viewsRes] = await Promise.all([Promise.all(wholeJobs), viewsJob]);
     const elapsed = Math.round(performance.now() - started);
     const map: Partial<Record<PreviewKind, { timeMs: number }>> = {};
     for (const r of results) if (r.ok) map[r.kind] = { timeMs: r.ms };
-    if (Object.keys(map).length > 0) {
-      preRenderedPreviews = map;
-      previewWallMs = elapsed;
-    }
+    if (Object.keys(map).length > 0) preRenderedPreviews = map;
+    if (viewsRes?.ok) preRenderedViews = { timeMs: viewsRes.timeMs };
+    if (preRenderedPreviews || preRenderedViews) previewWallMs = elapsed;
   }
 
   const merged: BuildOptions = {
     ...opts,
     ...(preRenderedPreviews ? { preRenderedPreviews } : {}),
+    ...(preRenderedViews ? { preRenderedViews } : {}),
     ...(previewWallMs !== undefined ? { previewWallMs } : {}),
   };
   return buildAssetSpec(spec, merged, resolvedPath);
@@ -440,7 +535,9 @@ export function buildAssetSpec(spec: AssetDef, opts: BuildOptions = {}, _recipeP
   for (const kind of previews) {
     const filePath = path.join(outDir, PREVIEW_FILES[kind]);
     const pre = opts.preRenderedPreviews?.[kind];
-    if (pre && fs.existsSync(filePath)) {
+    if (kind === "views" && opts.preRenderedViews && fs.existsSync(filePath)) {
+      timingsMs[kind] = opts.preRenderedViews.timeMs;
+    } else if (pre && fs.existsSync(filePath)) {
       timingsMs[kind] = pre.timeMs;
     } else {
       timingsMs[kind] = renderPreviewToFile(asset, outDir, kind, glbResult.glb.byteLength, opts);
@@ -481,6 +578,16 @@ export function buildAssetSpec(spec: AssetDef, opts: BuildOptions = {}, _recipeP
     coordinateSystem: "Right-handed Y-up, 1 unit = 1 meter",
     units: asset.units,
     files: manifestFiles,
+    ...(asset.views.length > 0
+      ? {
+          views: asset.views.map((v) => ({
+            name: v.name,
+            eye: v.eye.map((n) => Number(n.toFixed(4))),
+            target: v.target.map((n) => Number(n.toFixed(4))),
+            fov: v.fov,
+          })),
+        }
+      : {}),
     bytes: glbResult.glb.byteLength,
     sha256,
     bounds: {
@@ -548,6 +655,127 @@ export function buildAssetSpec(spec: AssetDef, opts: BuildOptions = {}, _recipeP
     ...(report ? { report } : {}),
     timingsMs,
   };
+}
+
+// ---------------------------------------------------------------------------
+// `view` command: arbitrary angle / camera renders without a full build
+// ---------------------------------------------------------------------------
+
+export const VIEW_MODES: RenderMode[] = ["beauty", "wireframe", "normals", "albedo", "uv", "clay"];
+
+export interface CustomViewOptions {
+  outDir?: string;
+  /** Square output edge in pixels (default 1024). */
+  size?: number;
+  /** One or more azimuths in degrees; default -35. Ignored with `camera`. */
+  azimuths?: number[];
+  elevation?: number;
+  fov?: number;
+  /** Recipe view preset name (from `views`). */
+  camera?: string;
+  mode?: RenderMode;
+  ssaa?: number;
+  fast?: boolean;
+  noSsao?: boolean;
+  /** Draw the studio ground + cast shadow in beauty mode (default true). */
+  ground?: boolean;
+}
+
+export interface CustomViewFile {
+  file: string;
+  azimuth?: number;
+  elevation?: number;
+  camera?: string;
+  ms: number;
+}
+
+export interface CustomViewResult {
+  ok: boolean;
+  name: string;
+  outDir: string;
+  width: number;
+  height: number;
+  files: CustomViewFile[];
+  ms: number;
+}
+
+function viewAngleTag(az: number, el: number): string {
+  return `az${Number(az.toFixed(2))}_el${Number(el.toFixed(2))}`;
+}
+
+export async function renderCustomViews(recipePath: string, opts: CustomViewOptions = {}): Promise<CustomViewResult> {
+  const started = performance.now();
+  const { spec } = await loadRecipe(recipePath);
+  const asset = compileAsset(spec);
+  const outDir = path.resolve(opts.outDir ?? path.join(process.cwd(), "out", asset.name));
+  fs.mkdirSync(outDir, { recursive: true });
+  const size = Math.max(64, Math.min(4096, Math.floor(opts.size ?? 1024)));
+  const fast = opts.fast === true;
+  const ssaa = Math.max(1, Math.min(4, Math.round(opts.ssaa ?? (fast ? 1 : 2))));
+  const mode: RenderMode = opts.mode ?? "beauty";
+  if (!VIEW_MODES.includes(mode)) throw new Error(`unknown mode "${mode}" (allowed: ${VIEW_MODES.join(", ")})`);
+  const pngLevel = fast ? 1 : 4;
+  const prepared = prepareScene(asset);
+  const files: CustomViewFile[] = [];
+
+  const writeOne = (file: string, viewOpts: ViewOptions, meta: { azimuth?: number; elevation?: number; camera?: string }): void => {
+    const s = performance.now();
+    const img = renderViewPrepared(prepared, viewOpts);
+    fs.writeFileSync(file, encodePng(img.width, img.height, img.rgba, pngLevel));
+    files.push({ file, ...meta, ms: Math.round(performance.now() - s) });
+  };
+
+  if (opts.camera !== undefined) {
+    const view = asset.views.find((v) => v.name === opts.camera);
+    if (!view) {
+      const avail = asset.views.map((v) => v.name).join(", ");
+      throw new Error(`unknown camera "${opts.camera}" (${avail ? `recipe cameras: ${avail}` : "this recipe has no views presets"})`);
+    }
+    const fileName = `view_${view.name.replace(/[^a-zA-Z0-9_-]+/g, "_")}.png`;
+    writeOne(
+      path.join(outDir, fileName),
+      {
+        width: size,
+        height: size,
+        eye: view.eye,
+        target: view.target,
+        fov: view.fov,
+        ssaa,
+        ssao: (mode === "beauty" || mode === "clay") && !opts.noSsao,
+        ground: opts.ground !== false && mode === "beauty",
+        shadow: opts.ground !== false && mode === "beauty",
+        mode,
+      },
+      { camera: view.name },
+    );
+  } else {
+    const azimuths = opts.azimuths && opts.azimuths.length > 0 ? opts.azimuths : [-35];
+    const elevation = opts.elevation ?? 19;
+    const fov = opts.fov ?? 30;
+    for (const azimuth of azimuths) {
+      if (!Number.isFinite(azimuth)) throw new Error(`azimuth must be finite, got ${azimuth}`);
+      if (!Number.isFinite(elevation) || !Number.isFinite(fov)) throw new Error("elevation and fov must be finite numbers");
+      const fileName = `view_${viewAngleTag(azimuth, elevation)}.png`;
+      writeOne(
+        path.join(outDir, fileName),
+        {
+          width: size,
+          height: size,
+          azimuth,
+          elevation: Math.max(-89, Math.min(89, elevation)),
+          fov: Math.max(1, Math.min(179, fov)),
+          fill: 0.86,
+          ssaa,
+          ssao: (mode === "beauty" || mode === "clay") && !opts.noSsao,
+          ground: opts.ground !== false && mode === "beauty",
+          shadow: opts.ground !== false && mode === "beauty",
+          mode,
+        },
+        { azimuth, elevation },
+      );
+    }
+  }
+  return { ok: true, name: asset.name, outDir, width: size, height: size, files, ms: Math.round(performance.now() - started) };
 }
 
 export interface CheckOnlyResult {

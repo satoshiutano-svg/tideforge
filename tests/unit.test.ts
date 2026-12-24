@@ -54,9 +54,18 @@ import {
   runChecks,
   type SceneChild,
   encodePng,
+  quatLookAt,
   renderHero,
   renderTurnaroundSheet,
   renderView,
+  renderViewPrepared,
+  prepareScene,
+  renderViewsTile,
+  composeViewsSheet,
+  VIEW_ANGLES,
+  VIEW_MODES,
+  viewsTileSize,
+  viewsTotalSize,
   loadRecipe,
 } from "../src/index.ts";
 import { rotateByQuat, transformedTangentAndNormal, assertGeometryIntegrity, geometryBounds, signedVolume } from "./helpers.ts";
@@ -832,6 +841,72 @@ test("bounds check rejects tiny or non-finite extents", () => {
   assert.equal(results.find((c) => c.id === "bounds")?.ok, false);
 });
 
+test("recipe views compile, validate and export glTF cameras", () => {
+  const def = defineAsset({
+    name: "view_probe",
+    palette: { m: { color: "#ffffff" } },
+    views: {
+      front: { eye: [0, 1, 3], target: [0, 1, 0] },
+      angled: { eye: [2, 2, 2], target: [0, 0.5, 0], fov: 30 },
+    },
+    build: () => [part("cube", box({ size: [1, 1, 1] }), "m")],
+  });
+  const asset = compileAsset(def);
+  assert.equal(asset.views.length, 2);
+  assert.equal(asset.views[0].name, "front");
+  assert.equal(asset.views[0].fov, 45);
+  assert.equal(asset.views[1].fov, 30);
+
+  const built = buildGlb(asset);
+  assert.equal(validateGlbStructure(built.glb).ok, true);
+  const doc = readGlb(built.glb).json;
+  assert.equal(doc.cameras.length, 2);
+  assert.equal(doc.cameras[0].name, "view_front");
+  assert.equal(doc.cameras[0].type, "perspective");
+  close(doc.cameras[0].perspective.yfov, 45 * DEG, 1e-6);
+  assert.equal(doc.cameras[1].perspective.yfov.toFixed(6), (30 * DEG).toFixed(6));
+  close(doc.cameras[0].perspective.znear, 0.05);
+  assert.equal(doc.scenes[0].nodes.length, 3);
+  assert.equal(doc.scenes[0].nodes[0], 0);
+  const front = doc.nodes[doc.scenes[0].nodes[1]];
+  assert.equal(front.name, "view_front");
+  assert.equal(front.camera, 0);
+  assert.deepEqual(front.translation, [0, 1, 3]);
+  // Camera looks down local -Z: rotation maps -Z to the target direction, +Y stays up.
+  closeVec(rotateByQuat(front.rotation, [0, 0, -1]), [0, 0, -1], 1e-5);
+  closeVec(rotateByQuat(front.rotation, [0, 1, 0]), [0, 1, 0], 1e-5);
+
+  // quatLookAt handles straight-down views and oblique targets.
+  const down = quatLookAt([0, 5, 0], [0, 0, 0]);
+  close(Math.hypot(down[0], down[1], down[2], down[3]), 1, 1e-6);
+  const oblique = quatLookAt([2, 2, 2], [0, 0.5, 0]);
+  const expected = normalize([-2, -1.5, -2]);
+  closeVec(rotateByQuat(oblique, [0, 0, -1]), expected, 1e-5);
+  const upOblique = rotateByQuat(oblique, [0, 1, 0]);
+  close(dot(upOblique, expected), 0, 1e-5);
+  assert.ok(upOblique[1] > 0.5);
+
+  // Bad presets fail early with clear messages.
+  const base = {
+    name: "bad",
+    palette: { m: { color: "#ffffff" } },
+    build: () => [part("p", box({ size: [1, 1, 1] }), "m")],
+  };
+  assert.throws(
+    () => compileAsset(defineAsset({ ...base, views: { same: { eye: [1, 1, 1], target: [1, 1, 1] } } })),
+    /eye and target must differ/,
+  );
+  assert.throws(
+    () => compileAsset(defineAsset({ ...base, views: { wide: { eye: [1, 0, 0], target: [0, 0, 0], fov: 180 } } })),
+    /fov/,
+  );
+  assert.throws(
+    () => compileAsset(defineAsset({ ...base, views: { nan: { eye: [NaN, 0, 0], target: [0, 0, 0] } } })),
+    /finite/,
+  );
+  assert.throws(() => compileAsset(defineAsset({ ...base, views: [] as any })), /must be an object/);
+});
+
 // ===== render =====
 function pngChunks(bytes: Uint8Array): Array<{ type: string; data: Uint8Array }> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -973,6 +1048,57 @@ test("renderTurnaroundSheet has six labelled tiles at the expected size", () => 
   for (let i = 3; i < sheet.rgba.length; i += 4) assert.equal(sheet.rgba[i], 255);
   const again = renderTurnaroundSheet(asset, { tileWidth: 200, tileHeight: 150, ssaa: 1, glbBytes: 12_345 });
   assert.deepEqual([...sheet.rgba], [...again.rgba]);
+});
+
+test("views sheet composes four labelled tiles and fixed cameras frame eye/target", () => {
+  assert.equal(VIEW_ANGLES.length, 4);
+  assert.equal(viewsTileSize(2048), 1024);
+  assert.equal(viewsTileSize(1024), 512);
+  assert.equal(viewsTotalSize({}), 2048);
+  assert.equal(viewsTotalSize({ fast: true }), 1024);
+  assert.equal(viewsTotalSize({ viewsSize: 1536 }), 1536);
+  assert.equal(viewsTotalSize({ viewsSize: 100 }), 512);
+  assert.equal(viewsTotalSize({ viewsSize: Number.NaN }), 2048);
+  assert.ok(VIEW_MODES.includes("wireframe") && VIEW_MODES.includes("clay"));
+
+  const asset = boxAsset();
+  const prepared = prepareScene(asset);
+  const tileSize = 96;
+  const tiles = VIEW_ANGLES.map((_, i) => renderViewsTile(prepared, i, tileSize, 1, 30, false));
+  const sheet = composeViewsSheet(tiles);
+  assert.equal(sheet.width, tileSize * 2);
+  assert.equal(sheet.height, tileSize * 2);
+  assert.equal(sheet.rgba.byteLength, 192 * 192 * 4);
+  for (let i = 0; i < 4; i++) {
+    const x0 = (i % 2) * tileSize;
+    const y0 = Math.floor(i / 2) * tileSize;
+    let warm = 0;
+    let opaque = 0;
+    for (let y = y0; y < y0 + tileSize; y++) {
+      for (let x = x0; x < x0 + tileSize; x++) {
+        const o = (y * sheet.width + x) * 4;
+        if (sheet.rgba[o] > sheet.rgba[o + 2] + 20 && sheet.rgba[o] > 40) warm++;
+        if (sheet.rgba[o + 3] === 255) opaque++;
+      }
+    }
+    assert.ok(warm > 150, `views tile ${i} should show the warm wood subject (got ${warm})`);
+    assert.equal(opaque, tileSize * tileSize, "views sheet is opaque");
+  }
+
+  // Fixed eye/target camera (used by recipe presets) frames the subject without auto-fit.
+  const opts = { width: 96, height: 96, fov: 30, ssaa: 1, ground: false, ssao: false } as const;
+  const front = renderViewPrepared(prepared, { ...opts, eye: [0, 1.3, 2.6], target: [0, 0.5, 0] });
+  const above = renderViewPrepared(prepared, { ...opts, eye: [0, 4.6, 0.05], target: [0, 0.5, 0] });
+  const warmPixels = (img: { rgba: Uint8Array }): number => {
+    let n = 0;
+    for (let i = 0; i < img.rgba.length; i += 4) {
+      if (img.rgba[i] > img.rgba[i + 2] + 20 && img.rgba[i] > 40) n++;
+    }
+    return n;
+  };
+  assert.ok(warmPixels(front) > 200, "fixed camera in front sees the subject");
+  assert.ok(warmPixels(above) > 50, "fixed top-down camera sees the subject");
+  assert.notDeepEqual([...front.rgba], [...above.rgba], "eye/target presets change the view");
 });
 
 // ===== recipe =====

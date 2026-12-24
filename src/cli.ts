@@ -5,11 +5,16 @@ import * as fs from "node:fs";
 import {
   type BuildOptions,
   type BuildResult,
+  type CustomViewOptions,
   type PreviewKind,
+  VIEW_MODES,
   buildRecipe,
   checkRecipe,
   renderSinglePreview,
+  renderCustomViews,
+  renderViewsTileWorker,
 } from "./build.ts";
+import type { RenderMode } from "./render.ts";
 import { FORMAT_NAMES, GENERATOR, type FormatName } from "./formats.ts";
 import {
   type Comparison,
@@ -34,6 +39,7 @@ const HELP = `tideforge — fast procedural 3D asset builder
 
 USAGE
   tideforge build <recipe.ts...> [options]    Build asset(s)
+  tideforge view <recipe.ts> [options]        Render one angle or a recipe camera preset (PNG)
   tideforge inspect <file...> [--json] [--ascii]   Diagnose .glb .gltf .obj .stl .ply
   tideforge compare <before> <after> [--json]      Diff two builds (dir or manifest.json)
   tideforge check <recipe.ts...> [--json]          Compile + validate, write nothing
@@ -46,7 +52,8 @@ USAGE
 BUILD OPTIONS
   --out DIR              Output dir (default out/<name>)
   --format LIST          glb,gltf,obj,stl,ply or all (default glb)
-  --preview LIST         hero,sheet,diag,all (default none)
+  --preview LIST         views,hero,sheet,diag or all (default none; bare --preview = views)
+  --views-size N         Four-angle views.png edge in px (default 2048, fast 1024)
   --ascii                Print compact ASCII preview
   --report               Write report.json (gremlins + fixes + timings)
   --against PATH         Compare with previous build dir or manifest.json
@@ -59,17 +66,29 @@ BUILD OPTIONS
   --home DIR             Lessons store dir (default ~/.tideforge, or TIDEFORGE_HOME)
   -q, --quiet            Suppress stdout (exit code only)
 
+VIEW OPTIONS
+  --azimuth LIST         Azimuth(s) in degrees, comma list (default -35)
+  --elevation N          Elevation in degrees (default 19)
+  --fov N                Vertical FOV in degrees (default 30; presets use their own fov)
+  --size N               Output edge in pixels 64-4096 (default 1024)
+  --camera NAME          Use a recipe views preset (eye/target/fov)
+  --mode MODE            beauty,wireframe,normals,albedo,uv,clay (default beauty)
+  --out DIR              Output dir (default out/<name>)
+  --no-ground            No studio ground/shadow in beauty mode
+  --fast                 ssaa 1 + faster PNG encoding
+
 EXIT CODES  0 ok  ·  1 asset/check/regression failure  ·  2 usage or IO error
 `;
 
 class UsageError extends Error {}
 
 const PREVIEW_ALIASES: Record<string, PreviewKind[]> = {
+  views: ["views"],
   hero: ["hero"],
   sheet: ["sheet"],
   diag: ["diag"],
   diagnostics: ["diag"],
-  all: ["hero", "sheet", "diag"],
+  all: ["views", "hero", "sheet", "diag"],
 };
 
 function parseList<T extends string>(value: string, allowed: readonly T[], label: string): T[] {
@@ -89,13 +108,13 @@ function parseFormats(value: string): FormatName[] {
 }
 
 function parsePreviews(value: string): PreviewKind[] {
-  if (value.trim().toLowerCase() === "all") return ["hero", "sheet", "diag"];
+  if (value.trim().toLowerCase() === "all") return PREVIEW_ALIASES.all;
   const out: PreviewKind[] = [];
   for (const raw of value.split(",")) {
     const item = raw.trim().toLowerCase();
     if (!item) continue;
     const mapped = PREVIEW_ALIASES[item];
-    if (!mapped) throw new UsageError(`--preview: unknown value "${item}" (allowed: hero, sheet, diag, all)`);
+    if (!mapped) throw new UsageError(`--preview: unknown value "${item}" (allowed: views, hero, sheet, diag, all)`);
     for (const p of mapped) if (!out.includes(p)) out.push(p);
   }
   return out;
@@ -108,8 +127,8 @@ interface Parsed {
 }
 
 function parseArgv(argv: string[]): Parsed {
-  const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "quiet", "no-preview", "install"]);
-  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "home"]);
+  const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install"]);
+  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -130,12 +149,12 @@ function parseArgv(argv: string[]): Parsed {
       } else {
         const next = argv[i + 1];
         if (name === "preview" && (next === undefined || next.startsWith("-"))) {
-          flags.preview = "all";
+          flags.preview = "views";
         } else {
           if (next === undefined) throw new UsageError(`--${name} requires a value`);
-          if (name === "preview" && !/^(hero|sheet|diag|diagnostics|all)(,(hero|sheet|diag|diagnostics|all))*$/i.test(next)) {
-            // Bare --preview followed by a recipe path: treat as all.
-            flags.preview = "all";
+          if (name === "preview" && !/^(views|hero|sheet|diag|diagnostics|all)(,(views|hero|sheet|diag|diagnostics|all))*$/i.test(next)) {
+            // Bare --preview followed by a recipe path: default to the four-angle sheet.
+            flags.preview = "views";
           } else {
             flags[name] = next;
             i++;
@@ -224,6 +243,7 @@ function buildSummaryJson(res: BuildResult): Record<string, unknown> {
   if (res.files.obj) files.obj = rel(res.files.obj);
   if (res.files.stl) files.stl = rel(res.files.stl);
   if (res.files.ply) files.ply = rel(res.files.ply);
+  if (res.files.views) files.views = rel(res.files.views);
   if (res.files.hero) files.hero = rel(res.files.hero);
   if (res.files.sheet) files.sheet = rel(res.files.sheet);
   if (res.files.diagnostics) files.diag = rel(res.files.diagnostics);
@@ -260,7 +280,7 @@ async function cmdBuild(parsed: Parsed): Promise<number> {
   const opts: BuildOptions = { formats: ["glb"], preview: [] };
   if (typeof flags.out === "string") opts.outDir = flags.out;
   if (typeof flags.format === "string") opts.formats = parseFormats(flags.format);
-  if (flags.preview !== undefined) opts.preview = flags.preview === true ? ["hero", "sheet", "diag"] : parsePreviews(String(flags.preview));
+  if (flags.preview !== undefined) opts.preview = flags.preview === true ? ["views"] : parsePreviews(String(flags.preview));
   if (flags.ascii) opts.ascii = true;
   if (flags.report) opts.report = true;
   if (flags.fast) opts.fast = true;
@@ -270,6 +290,8 @@ async function cmdBuild(parsed: Parsed): Promise<number> {
   if (ssaa !== undefined) opts.ssaa = ssaa;
   const heroSize = intFlag(flags["hero-size"], "hero-size", 128, 4096);
   if (heroSize !== undefined) opts.heroSize = heroSize;
+  const viewsSize = intFlag(flags["views-size"], "views-size", 512, 4096);
+  if (viewsSize !== undefined) opts.viewsSize = viewsSize;
   const heroSsaa = intFlag(flags["hero-ssaa"], "hero-ssaa", 1, 4);
   if (heroSsaa !== undefined) opts.heroSsaa = heroSsaa;
   if (typeof flags["sheet-tile"] === "string") {
@@ -304,7 +326,7 @@ async function cmdBuild(parsed: Parsed): Promise<number> {
         `${res.ok ? "ok" : "FAIL"} ${m.name} ${fmtInt(m.stats.triangles)}t ${fmtInt(m.stats.vertices)}v ${fmtKB(m.bytes)} ${secs}s → ${disp(primary)}`,
       );
       const outputs: string[] = [];
-      for (const key of ["glb", "gltf", "obj", "stl", "ply", "hero", "sheet", "diagnostics", "report"] as const) {
+      for (const key of ["glb", "gltf", "obj", "stl", "ply", "views", "hero", "sheet", "diagnostics", "report"] as const) {
         const p = (res.files as Record<string, string | undefined>)[key];
         if (p && key !== (res.files.glb ? "glb" : res.files.gltf ? "gltf" : res.files.obj ? "obj" : res.files.stl ? "stl" : "ply")) {
           outputs.push(path.relative(res.outDir, p));
@@ -321,6 +343,69 @@ async function cmdBuild(parsed: Parsed): Promise<number> {
     }
   }
   return allOk ? 0 : 1;
+}
+
+async function cmdView(parsed: Parsed): Promise<number> {
+  const { args, flags } = parsed;
+  if (args.length !== 1) throw new UsageError("view needs exactly one recipe path");
+  const recipe = args[0];
+  const opts: CustomViewOptions = {};
+  if (typeof flags.out === "string") opts.outDir = flags.out;
+  if (flags.fast) opts.fast = true;
+  if (flags["no-ssao"]) opts.noSsao = true;
+  if (flags["no-ground"]) opts.ground = false;
+  const size = intFlag(flags.size, "size", 64, 4096);
+  if (size !== undefined) opts.size = size;
+  const ssaa = intFlag(flags.ssaa, "ssaa", 1, 4);
+  if (ssaa !== undefined) opts.ssaa = ssaa;
+  if (typeof flags.azimuth === "string") {
+    const azimuths: number[] = [];
+    for (const raw of flags.azimuth.split(",")) {
+      const t = raw.trim();
+      if (!t) continue;
+      const n = Number(t);
+      if (!Number.isFinite(n)) throw new UsageError(`--azimuth must be degree number(s), got "${t}"`);
+      azimuths.push(n);
+    }
+    if (azimuths.length === 0) throw new UsageError("--azimuth needs at least one number");
+    opts.azimuths = azimuths;
+  }
+  if (typeof flags.elevation === "string") {
+    const n = Number(flags.elevation);
+    if (!Number.isFinite(n) || n < -89 || n > 89) throw new UsageError("--elevation must be a number -89..89");
+    opts.elevation = n;
+  }
+  if (typeof flags.fov === "string") {
+    const n = Number(flags.fov);
+    if (!Number.isFinite(n) || n <= 0 || n >= 180) throw new UsageError("--fov must be a number between 0 and 180");
+    opts.fov = n;
+  }
+  if (typeof flags.camera === "string") opts.camera = flags.camera;
+  if (opts.camera !== undefined && opts.azimuths !== undefined) throw new UsageError("use either --camera or --azimuth, not both");
+  if (typeof flags.mode === "string") {
+    const m = flags.mode.toLowerCase();
+    if (!VIEW_MODES.includes(m as RenderMode)) {
+      throw new UsageError(`--mode: unknown value "${flags.mode}" (allowed: ${VIEW_MODES.join(", ")})`);
+    }
+    opts.mode = m as RenderMode;
+  }
+  try {
+    const res = await renderCustomViews(recipe, opts);
+    if (flags.quiet) return 0;
+    if (flags.json) {
+      console.log(JSON.stringify(res));
+      return 0;
+    }
+    for (const f of res.files) {
+      const meta = f.camera !== undefined ? `camera ${f.camera}` : `az ${f.azimuth} el ${f.elevation}`;
+      console.log(`ok ${res.name} view ${meta} ${res.width}x${res.height} ${(f.ms / 1000).toFixed(2)}s → ${disp(f.file)}`);
+    }
+    return 0;
+  } catch (err) {
+    console.error(`err ${recipe}: ${(err as Error).message}`);
+    if (process.env.TIDEFORGE_DEBUG) console.error((err as Error).stack);
+    return 1;
+  }
 }
 
 async function cmdCheck(parsed: Parsed): Promise<number> {
@@ -508,6 +593,8 @@ async function main(): Promise<number> {
     switch (parsed.command) {
       case "build":
         return await cmdBuild(parsed);
+      case "view":
+        return await cmdView(parsed);
       case "check":
         return await cmdCheck(parsed);
       case "inspect":
@@ -523,8 +610,8 @@ async function main(): Promise<number> {
       case "__preview": {
         // Internal worker entry used by buildRecipe to render previews in parallel.
         const [recipe, kind] = parsed.args;
-        if (!recipe || (kind !== "hero" && kind !== "sheet" && kind !== "diag")) {
-          throw new UsageError("__preview needs <recipe> <hero|sheet|diag>");
+        if (!recipe || (kind !== "views" && kind !== "hero" && kind !== "sheet" && kind !== "diag")) {
+          throw new UsageError("__preview needs <recipe> <views|hero|sheet|diag>");
         }
         const opts: BuildOptions = {};
         if (typeof parsed.flags.out === "string") opts.outDir = parsed.flags.out;
@@ -534,6 +621,8 @@ async function main(): Promise<number> {
         if (ssaa !== undefined) opts.ssaa = ssaa;
         const heroSize = intFlag(parsed.flags["hero-size"], "hero-size", 128, 4096);
         if (heroSize !== undefined) opts.heroSize = heroSize;
+        const viewsSize = intFlag(parsed.flags["views-size"], "views-size", 512, 4096);
+        if (viewsSize !== undefined) opts.viewsSize = viewsSize;
         const heroSsaa = intFlag(parsed.flags["hero-ssaa"], "hero-ssaa", 1, 4);
         if (heroSsaa !== undefined) opts.heroSsaa = heroSsaa;
         if (typeof parsed.flags["sheet-tile"] === "string") {
@@ -542,6 +631,23 @@ async function main(): Promise<number> {
           opts.sheetTile = [Number(m[1]), Number(m[2])];
         }
         await renderSinglePreview(recipe, kind, opts);
+        return 0;
+      }
+      case "__views_tile": {
+        // Internal worker entry: render one tile of the four-angle sheet to raw RGBA.
+        const [recipe, indexRaw] = parsed.args;
+        const index = Number(indexRaw);
+        if (!recipe || !Number.isInteger(index) || index < 0 || index > 3) {
+          throw new UsageError("__views_tile needs <recipe> <0..3>");
+        }
+        const tileSize = intFlag(parsed.flags["tile-size"], "tile-size", 64, 4096) ?? 1024;
+        const opts: BuildOptions = {};
+        if (typeof parsed.flags.out === "string") opts.outDir = parsed.flags.out;
+        if (parsed.flags.fast) opts.fast = true;
+        if (parsed.flags["no-ssao"]) opts.noSsao = true;
+        const ssaa = intFlag(parsed.flags.ssaa, "ssaa", 1, 4);
+        if (ssaa !== undefined) opts.ssaa = ssaa;
+        await renderViewsTileWorker(recipe, index, tileSize, opts);
         return 0;
       }
       case "help":

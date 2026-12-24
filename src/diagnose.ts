@@ -138,6 +138,7 @@ export function validateGltfStructure(doc: any, bin: Uint8Array): string[] {
       return;
     }
     if (node.mesh !== undefined && !doc.meshes?.[node.mesh]) errors.push(`node[${ni}]: bad mesh ${node.mesh}`);
+    if (node.camera !== undefined && !doc.cameras?.[node.camera]) errors.push(`node[${ni}]: bad camera ${node.camera}`);
     for (const c of node.children ?? []) visit(c);
   };
   for (const r of doc.scenes?.[0]?.nodes ?? []) visit(r);

@@ -42,6 +42,12 @@ export default defineAsset({
     wick: { color: "#1c1511", roughness: 0.95, metallic: 0 },
   },
   budget: { triangles: 6000, bytes: 250_000, parts: 40, maxDimension: 2 },
+  // Named camera presets: exported as glTF cameras and rendered by `tideforge view --camera <name>`.
+  views: {
+    hero: { eye: [0.95, 0.8, 1.25], target: [0, 0.36, 0], fov: 30 },
+    closeup: { eye: [0.62, 0.64, 0.72], target: [0, 0.47, 0], fov: 32 },
+    low: { eye: [1.05, 0.16, 0.82], target: [0, 0.3, 0], fov: 32 },
+  },
   build: () => {
     const topRing = torus({ radius: 0.19, tube: 0.018, radialSegments: 8, tubularSegments: 28 });
     const children: SceneChild[] = [

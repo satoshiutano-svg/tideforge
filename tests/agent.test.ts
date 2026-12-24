@@ -89,8 +89,9 @@ test("skill text is complete and installer writes agent-specific files", () => {
   }
 });
 
-test("MCP server answers initialize, tools/list, api, lessons and check", () => {
+test("MCP server answers initialize, tools/list, api, lessons, check and view", () => {
   const home = tempDir("mcp-home");
+  const viewOut = path.join(home, "view");
   try {
     const messages = [
       { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
@@ -99,16 +100,18 @@ test("MCP server answers initialize, tools/list, api, lessons and check", () => 
       { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "tideforge_api", arguments: {} } },
       { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "tideforge_lessons", arguments: { action: "list" } } },
       { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "tideforge_check", arguments: { recipe: "examples/lantern.ts" } } },
+      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "tideforge_view", arguments: { recipe: "examples/lantern.ts", azimuth: "-35,55", elevation: 19, size: 64, fast: true, out: viewOut } } },
     ];
     const input = messages.map((m) => JSON.stringify(m)).join("\n") + "\n";
     const proc = runCli(["mcp"], { input, env: { TIDEFORGE_HOME: home } });
     assert.equal(proc.status, 0, proc.stderr);
     const lines = proc.stdout.trim().split("\n").map((l) => JSON.parse(l));
-    assert.equal(lines.length, 5, "notification must not produce a response");
+    assert.equal(lines.length, 6, "notification must not produce a response");
     assert.equal(lines[0].id, 1);
     assert.equal(lines[0].result.serverInfo.name, "tideforge");
     const toolNames = lines[1].result.tools.map((t: any) => t.name);
     assert.ok(toolNames.includes("tideforge_build"));
+    assert.ok(toolNames.includes("tideforge_view"));
     assert.ok(toolNames.includes("tideforge_inspect"));
     assert.match(lines[2].result.content[0].text, /defineAsset/);
     const lessons = JSON.parse(lines[3].result.content[0].text);
@@ -116,6 +119,12 @@ test("MCP server answers initialize, tools/list, api, lessons and check", () => 
     const check = JSON.parse(lines[4].result.content[0].text);
     assert.equal(check.ok, true);
     assert.equal(check.name, "lantern");
+    const view = JSON.parse(lines[5].result.content[0].text);
+    assert.equal(view.ok, true);
+    assert.equal(view.width, 64);
+    assert.equal(view.files.length, 2);
+    assert.match(view.files[0].file, /view_az-35_el19\.png$/);
+    for (const f of view.files) assert.ok(fs.existsSync(f.file), `missing ${f.file}`);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -173,21 +182,94 @@ test("CLI renders multiple previews in parallel and lists them in manifest/repor
   try {
     const res = runCli(["build", "examples/lantern.ts", "--preview", "all", "--fast", "--report", "--out", out]);
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stdout, /out .*: hero\.png sheet\.png diagnostics\.png report\.json/);
-    for (const f of ["hero.png", "sheet.png", "diagnostics.png"]) {
+    assert.match(res.stdout, /out .*: views\.png hero\.png sheet\.png diagnostics\.png report\.json/);
+    for (const f of ["views.png", "hero.png", "sheet.png", "diagnostics.png"]) {
       const buf = fs.readFileSync(path.join(out, f));
       assert.deepEqual([...buf.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], `${f} is not a PNG`);
     }
+    const viewsPng = fs.readFileSync(path.join(out, "views.png"));
+    assert.equal(viewsPng.readUInt32BE(16), 1024, "fast views.png is 1024 wide");
+    assert.equal(viewsPng.readUInt32BE(20), 1024, "fast views.png is 1024 tall");
     const manifest = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
+    assert.equal(manifest.files.views, "views.png");
     assert.equal(manifest.files.hero, "hero.png");
     assert.equal(manifest.files.sheet, "sheet.png");
     assert.equal(manifest.files.diagnostics, "diagnostics.png");
     assert.equal(manifest.files.report, "report.json");
+    assert.deepEqual(manifest.views.map((v: any) => v.name), ["hero", "closeup", "low"]);
+    assert.equal(manifest.views[0].fov, 30);
     const report = JSON.parse(fs.readFileSync(path.join(out, "report.json"), "utf8"));
     assert.equal(report.schema, "tideforge.report/1");
     assert.ok(report.timingsMs.preview > 0);
     assert.ok(report.timingsMs.total >= report.timingsMs.preview);
-    assert.ok(typeof report.timingsMs.hero === "number" && typeof report.timingsMs.sheet === "number" && typeof report.timingsMs.diag === "number");
+    for (const k of ["views", "hero", "sheet", "diag"]) {
+      assert.ok(typeof report.timingsMs[k] === "number" && report.timingsMs[k] > 0, `report.timingsMs.${k}`);
+    }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("bare --preview renders only the 2x2 views sheet (views.png)", () => {
+  const out = tempDir("cli-views");
+  try {
+    const res = runCli(["build", "examples/lantern.ts", "--preview", "--fast", "--views-size", "512", "--out", out]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /out .*: views\.png\n/);
+    assert.deepEqual(fs.readdirSync(out).sort(), ["lantern.glb", "manifest.json", "views.png"]);
+    const buf = fs.readFileSync(path.join(out, "views.png"));
+    assert.equal(buf.readUInt32BE(16), 512);
+    assert.equal(buf.readUInt32BE(20), 512);
+    const manifest = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
+    assert.equal(manifest.files.views, "views.png");
+    assert.equal(manifest.files.hero, undefined);
+    assert.equal(manifest.files.sheet, undefined);
+    assert.equal(manifest.files.diagnostics, undefined);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("CLI view renders arbitrary angles, render modes and recipe camera presets", () => {
+  const out = tempDir("cli-view");
+  try {
+    const multi = runCli(["view", "examples/lantern.ts", "--azimuth", "-35,55", "--elevation", "19", "--size", "96", "--fast", "--out", out]);
+    assert.equal(multi.status, 0, multi.stderr);
+    const lines = multi.stdout.trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /^ok lantern view az -35 el 19 96x96 [\d.]+s → /);
+    assert.match(lines[1], /^ok lantern view az 55 el 19 96x96 [\d.]+s → /);
+    for (const name of ["view_az-35_el19.png", "view_az55_el19.png"]) {
+      const buf = fs.readFileSync(path.join(out, name));
+      assert.deepEqual([...buf.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], `${name} is not a PNG`);
+      assert.equal(buf.readUInt32BE(16), 96);
+      assert.equal(buf.readUInt32BE(20), 96);
+    }
+
+    const wire = runCli(["view", "examples/lantern.ts", "--azimuth", "10", "--mode", "wireframe", "--size", "64", "--fast", "--out", out]);
+    assert.equal(wire.status, 0, wire.stderr);
+    assert.match(wire.stdout, /view az 10 el 19 64x64/);
+    assert.ok(fs.existsSync(path.join(out, "view_az10_el19.png")));
+
+    const cam = runCli(["view", "examples/lantern.ts", "--camera", "closeup", "--size", "80", "--fast", "--json", "--out", out]);
+    assert.equal(cam.status, 0, cam.stderr);
+    const verdict = JSON.parse(cam.stdout.trim());
+    assert.equal(verdict.ok, true);
+    assert.equal(verdict.files.length, 1);
+    assert.equal(verdict.files[0].camera, "closeup");
+    assert.ok(fs.existsSync(path.join(out, "view_closeup.png")));
+
+    const missing = runCli(["view", "examples/lantern.ts", "--camera", "nope", "--out", out]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /unknown camera "nope".*hero, closeup, low/);
+
+    const conflict = runCli(["view", "examples/lantern.ts", "--camera", "hero", "--azimuth", "10", "--out", out]);
+    assert.equal(conflict.status, 2);
+    assert.match(conflict.stderr, /either --camera or --azimuth/);
+
+    const badMode = runCli(["view", "examples/lantern.ts", "--mode", "glow", "--out", out]);
+    assert.equal(badMode.status, 2);
+    assert.match(badMode.stderr, /--mode: unknown value "glow"/);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }

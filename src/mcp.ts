@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
 import { FORMAT_NAMES, GENERATOR, type FormatName } from "./formats.ts";
-import { buildRecipe, checkRecipe } from "./build.ts";
+import { buildRecipe, checkRecipe, renderCustomViews, type PreviewKind } from "./build.ts";
 import { compareSnapshots, inspectFile, loadSnapshot } from "./diagnose.ts";
 import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.ts";
 
@@ -24,16 +24,18 @@ Write one self-contained TypeScript recipe, build it with tiny commands, inspect
 ## Commands (run in any project; binary is \`tideforge\`, source is \`node src/cli.ts\`)
 
 - \`tideforge build recipe.ts\` → writes \`out/<name>/\` (GLB + manifest.json). One line: \`ok name Nt Nv KB → path\`
-- \`tideforge build recipe.ts --format all --preview all --report --ascii\` → all formats, hero/sheet/diagnostics PNGs, report.json, ASCII
+- \`tideforge build recipe.ts --preview\` → \`views.png\`: one 2K (2048²) 2×2 image of four 1K angle renders (default preview); \`--fast\` halves it
+- \`tideforge build recipe.ts --format all --preview all --report --ascii\` → all formats, views/hero/sheet/diagnostics PNGs, report.json, ASCII
+- \`tideforge view recipe.ts --azimuth 120 --elevation 30 --size 1024\` → one arbitrary-angle PNG (\`--azimuth\` takes a comma list); \`--camera NAME\` uses a recipe \`views\` preset; \`--mode beauty|wireframe|normals|albedo|uv|clay\`
 - \`tideforge build recipe.ts --against prevDir\` → regression diff (exit 1 on new errors/regressions)
 - \`tideforge inspect file.glb [--json] [--ascii]\` → stats, bounds, gremlins with fixes (works on glb/gltf/obj/stl/ply)
 - \`tideforge compare beforeDir afterDir [--json]\`
 - \`tideforge check recipe.ts\` → compile + validate, writes nothing
-- \`tideforge mcp\` → stdio MCP server (tools: tideforge_build, tideforge_check, tideforge_inspect, tideforge_compare, tideforge_api, tideforge_lessons)
+- \`tideforge mcp\` → stdio MCP server (tools: tideforge_build, tideforge_view, tideforge_check, tideforge_inspect, tideforge_compare, tideforge_api, tideforge_lessons)
 - \`tideforge skill [--install]\` → print or install this skill for Claude Code / Codex / OpenCode
 - \`tideforge learn add "<rule>"\` → candidate lesson; \`learn eval\`; user runs \`learn approve <id>\`; \`learn prompt\` prints active rules
 
-Flags: \`--out DIR\`, \`--format glb,gltf,obj,stl,ply|all\`, \`--preview hero,sheet,diag|all\`, \`--ascii\`, \`--report\`, \`--json\`, \`--fast\`, \`--ssaa 1-4\`, \`--hero-size N\`, \`--sheet-tile WxH\`, \`--no-ssao\`, \`-q\`.
+Flags: \`--out DIR\`, \`--format glb,gltf,obj,stl,ply|all\`, \`--preview views,hero,sheet,diag|all\`, \`--views-size N\`, \`--ascii\`, \`--report\`, \`--json\`, \`--fast\`, \`--ssaa 1-4\`, \`--hero-size N\`, \`--sheet-tile WxH\`, \`--no-ssao\`, \`-q\`. View flags: \`--azimuth LIST\`, \`--elevation N\`, \`--fov N\`, \`--size N\`, \`--camera NAME\`, \`--mode MODE\`, \`--no-ground\`.
 Exit codes: 0 ok · 1 asset/check/regression failure · 2 usage/IO error.
 Gremlin codes are stable: TF001 non-finite, TF003 bad container, TF010 normals, TF011 degenerate, TF012 index range, TF013 winding, TF020-023 budgets, TF030-032 scale, TF040-045 materials/UVs.
 
@@ -52,6 +54,9 @@ export default defineAsset({
     steel: { color: "#8a9199", roughness: 0.32, metallic: 0.9, texture: "metal" },
   },
   budget: { triangles: 12000, bytes: 400_000, parts: 120 },
+  views: {                                   // optional camera presets -> glTF cameras + view --camera
+    hero: { eye: [1.6, 1.1, 2.2], target: [0, 0.7, 0], fov: 35 },
+  },
   build: () => [
     group("root", [
       part("base", box({ size: [2, 0.3, 1.2] }), "oak", { pos: [0, 0.15, 0] }),
@@ -70,7 +75,7 @@ Every recipe is self-contained: only \`import ... from "tideforge"\`; no other i
 
 1. Run \`tideforge build recipe.ts --ascii\` (or \`--json\`) → read the one-line stats + gremlins.
 2. Fix gremlins by code and \`fix:\` hint before rendering images.
-3. Add \`--preview all\` only when you need to look at hero.png, sheet.png, diagnostics.png (wireframe/normals/albedo/UV checker).
+3. Ask for eyes: \`--preview\` gives \`views.png\` (four 1K angles in one 2K 2×2 grid); \`--preview all\` adds hero.png, sheet.png, diagnostics.png; \`view --azimuth N\` / \`view --camera NAME\` for a close-up or interior.
 4. Before changing an approved asset, build to a new \`--out\` and use \`--against\` to catch regressions.
 5. Never dump manifest.json or report.json wholesale; use \`inspect --json\` or read specific fields.
 `;
@@ -101,7 +106,8 @@ export function installSkill(
 // ---------------------------------------------------------------------------
 
 const API_REF = `Tideforge recipe API (import from "tideforge"):
-defineAsset({name,title?,description?,units?,background?,palette,budget?,build})
+defineAsset({name,title?,description?,units?,background?,palette,budget?,views?,build})
+views: {name: {eye:[x,y,z], target:[x,y,z], fov?}} // camera presets -> glTF cameras + "tideforge view --camera NAME"
 group(name, children, transform?) · part(name, geometry, materialKey|MaterialSpec, transform?)
 at(node, transform) · place(node, transform)
 box({size:[x,y,z],bevel?}) · cylinder({radius|radiusTop/radiusBottom,height,segments?,cap?}) · cone({radius,height,segments?})
@@ -124,11 +130,31 @@ const TOOLS = [
         recipe: { type: "string", description: "Path to recipe .ts" },
         out: { type: "string", description: "Output directory" },
         formats: { type: "string", description: "Comma list: glb,gltf,obj,stl,ply or all (default glb)" },
-        preview: { type: "string", description: "Comma list: hero,sheet,diag or all (default none)" },
+        preview: { type: "string", description: "Comma list: views,hero,sheet,diag or all (default none; views = 4-angle 2K grid)" },
+        viewsSize: { type: "number", description: "Overall views.png edge in px (default 2048, fast 1024)" },
         ascii: { type: "boolean" },
         report: { type: "boolean" },
         fast: { type: "boolean" },
         against: { type: "string", description: "Previous build dir or manifest.json" },
+      },
+      required: ["recipe"],
+    },
+  },
+  {
+    name: "tideforge_view",
+    description: "Render any angle of a recipe to PNG(s): azimuth/elevation/fov/size, or a recipe camera preset name.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        recipe: { type: "string", description: "Path to recipe .ts" },
+        azimuth: { type: "string", description: "Azimuth in degrees, or comma list e.g. -35,55,145,235 (default -35)" },
+        elevation: { type: "number", description: "Elevation in degrees (default 19)" },
+        fov: { type: "number", description: "Vertical FOV degrees (default 30; camera presets use their own)" },
+        size: { type: "number", description: "Square output edge px (default 1024)" },
+        camera: { type: "string", description: "Recipe camera preset name" },
+        mode: { type: "string", description: "beauty|wireframe|normals|albedo|uv|clay" },
+        out: { type: "string", description: "Output directory" },
+        fast: { type: "boolean" },
       },
       required: ["recipe"],
     },
@@ -175,12 +201,13 @@ const TOOLS = [
   },
 ];
 
-const PREVIEW_MAP: Record<string, Array<"hero" | "sheet" | "diag">> = {
+const PREVIEW_MAP: Record<string, PreviewKind[]> = {
+  views: ["views"],
   hero: ["hero"],
   sheet: ["sheet"],
   diag: ["diag"],
   diagnostics: ["diag"],
-  all: ["hero", "sheet", "diag"],
+  all: ["views", "hero", "sheet", "diag"],
 };
 
 function parseFormats(v: unknown): FormatName[] {
@@ -191,10 +218,10 @@ function parseFormats(v: unknown): FormatName[] {
   return parts as FormatName[];
 }
 
-function parsePreviews(v: unknown): Array<"hero" | "sheet" | "diag"> {
+function parsePreviews(v: unknown): PreviewKind[] {
   if (v === undefined || v === null || v === "") return [];
   const parts = (Array.isArray(v) ? v.join(",") : String(v)).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const out: Array<"hero" | "sheet" | "diag"> = [];
+  const out: PreviewKind[] = [];
   for (const p of parts) {
     const mapped = PREVIEW_MAP[p];
     if (!mapped) throw new Error(`unknown preview "${p}"`);
@@ -213,6 +240,7 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
       ...(typeof args.out === "string" ? { outDir: args.out } : {}),
       formats: parseFormats(args.formats),
       preview: parsePreviews(args.preview),
+      ...(args.viewsSize !== undefined && args.viewsSize !== null ? { viewsSize: Number(args.viewsSize) } : {}),
       ascii: args.ascii === true,
       report: args.report === true,
       fast: args.fast === true,
@@ -235,6 +263,28 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
     if (res.comparison) payload.comparison = res.comparison;
     if (res.ascii !== undefined) payload.ascii = res.ascii;
     return { text: JSON.stringify(payload), isError: !res.ok };
+  }
+  if (name === "tideforge_view") {
+    const azimuthRaw = args.azimuth;
+    let azimuths: number[] | undefined;
+    if (azimuthRaw !== undefined && azimuthRaw !== null && azimuthRaw !== "") {
+      const parts = Array.isArray(azimuthRaw) ? azimuthRaw : String(azimuthRaw).split(",");
+      azimuths = parts.map((p) => Number(String(p).trim()));
+      if (azimuths.some((n) => !Number.isFinite(n))) throw new Error(`azimuth must be degree number(s), got ${JSON.stringify(azimuthRaw)}`);
+    }
+    const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
+    const modeRaw = args.mode === undefined ? undefined : String(args.mode).toLowerCase();
+    const res = await renderCustomViews(String(args.recipe), {
+      ...(typeof args.out === "string" ? { outDir: args.out } : {}),
+      ...(num(args.size) !== undefined ? { size: num(args.size) } : {}),
+      ...(azimuths ? { azimuths } : {}),
+      ...(num(args.elevation) !== undefined ? { elevation: num(args.elevation) } : {}),
+      ...(num(args.fov) !== undefined ? { fov: num(args.fov) } : {}),
+      ...(typeof args.camera === "string" ? { camera: args.camera } : {}),
+      ...(modeRaw ? { mode: modeRaw as any } : {}),
+      fast: args.fast === true,
+    });
+    return { text: JSON.stringify({ ok: res.ok, name: res.name, out: res.outDir, width: res.width, height: res.height, files: res.files, ms: res.ms }) };
   }
   if (name === "tideforge_check") {
     const res = await checkRecipe(String(args.recipe));
