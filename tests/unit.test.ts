@@ -846,7 +846,7 @@ function pngChunks(bytes: Uint8Array): Array<{ type: string; data: Uint8Array }>
   return out;
 }
 
-/** Minimal decoder for the PNG variant encodePng emits (RGBA8, Paeth-filtered). */
+/** Minimal decoder for the PNG variant encodePng emits (RGBA8, filter 0 = None). */
 export function decodeEncodedPng(bytes: Uint8Array): { width: number; height: number; rgba: Uint8Array } {
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   assert.deepEqual([...bytes.subarray(0, 8)], sig);
@@ -861,19 +861,9 @@ export function decodeEncodedPng(bytes: Uint8Array): { width: number; height: nu
   const stride = width * 4;
   assert.equal(raw.length, (stride + 1) * height);
   const rgba = new Uint8Array(width * height * 4);
-  const paeth = (a: number, b: number, c: number): number => {
-    const p = a + b - c;
-    const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-  };
   for (let y = 0; y < height; y++) {
-    assert.equal(raw[y * (stride + 1)], 4, "encoder uses the Paeth filter");
-    for (let i = 0; i < stride; i++) {
-      const a = i >= 4 ? rgba[y * stride + i - 4] : 0;
-      const b = y > 0 ? rgba[(y - 1) * stride + i] : 0;
-      const c = i >= 4 && y > 0 ? rgba[(y - 1) * stride + i - 4] : 0;
-      rgba[y * stride + i] = (raw[y * (stride + 1) + 1 + i] + paeth(a, b, c)) & 0xff;
-    }
+    assert.equal(raw[y * (stride + 1)], 0, "encoder uses filter 0 (None)");
+    rgba.set(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)), y * stride);
   }
   return { width, height, rgba };
 }

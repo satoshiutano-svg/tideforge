@@ -1,10 +1,18 @@
 // Software preview renderer: z-buffered triangle rasterizer with per-pixel
 // Blinn-Phong + hemisphere lighting, ACES tone mapping, supersampling,
-// analytic studio ground with blurred planar cast shadow, and a labelled
-// six-view turnaround sheet. Zero GPU, zero native dependencies.
+// analytic studio ground with soft planar cast shadow, a labelled six-view
+// turnaround sheet, and a clean embedded typeface. Zero GPU, zero native deps.
 
 import { deflateSync } from "node:zlib";
 import { type Rgb, type Bounds, type CompiledAsset, type ResolvedMaterial, type TextureKind, DEG, type Vec3, applyNormalMatrix, cross, normalize, parseColor, texturePattern, transformPoint } from "./core.ts";
+import {
+  FONT_ALPHA_B64,
+  FONT_ATLAS_WIDTH,
+  FONT_CAP_HEIGHT,
+  FONT_GLYPHS,
+  FONT_SIZE,
+  type FontGlyph,
+} from "./font-atlas.ts";
 
 export interface RenderedImage {
   width: number;
@@ -90,6 +98,8 @@ export interface ViewOptions {
   lineWidth?: number;
   /** Screen-space ambient occlusion for beauty/clay renders (default true). */
   ssao?: boolean;
+  /** @internal Render only output rows [y0, y1) (used for parallel tile/band rendering). */
+  band?: [number, number];
 }
 
 function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
@@ -120,25 +130,68 @@ function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
   };
 }
 
-// Tileable 256×256 procedural texture lookup tables, sampled with bilinear
-// filtering in the rasterizer. Built lazily once per texture kind.
+// Tileable procedural texture mip chain (256, 128, 64, 32), built lazily once
+// per texture kind. Bilinear filtering + distance-based mip selection keeps
+// textures smooth on curved surfaces and stable in small turnaround tiles.
 const TEX_LUT_SIZE = 256;
-const TEX_LUT_MASK = TEX_LUT_SIZE - 1;
-const texLutCache = new Map<TextureKind, Float32Array>();
+const TEX_MIP_LEVELS = 4;
+const texMipCache = new Map<TextureKind, Float32Array[]>();
 
-function getTextureLut(kind: TextureKind): Float32Array {
-  let lut = texLutCache.get(kind);
-  if (!lut) {
-    lut = new Float32Array(TEX_LUT_SIZE * TEX_LUT_SIZE);
+function getTextureMips(kind: TextureKind): Float32Array[] {
+  let mips = texMipCache.get(kind);
+  if (!mips) {
+    const base = new Float32Array(TEX_LUT_SIZE * TEX_LUT_SIZE);
     const inv = 1 / TEX_LUT_SIZE;
     for (let y = 0; y < TEX_LUT_SIZE; y++) {
       for (let x = 0; x < TEX_LUT_SIZE; x++) {
-        lut[y * TEX_LUT_SIZE + x] = texturePattern(kind, (x + 0.5) * inv, (y + 0.5) * inv);
+        base[y * TEX_LUT_SIZE + x] = texturePattern(kind, (x + 0.5) * inv, (y + 0.5) * inv);
       }
     }
-    texLutCache.set(kind, lut);
+    mips = [base];
+    let prev = base;
+    let size = TEX_LUT_SIZE;
+    for (let l = 1; l < TEX_MIP_LEVELS; l++) {
+      const nextSize = size >> 1;
+      const next = new Float32Array(nextSize * nextSize);
+      for (let y = 0; y < nextSize; y++) {
+        const sy = y * 2;
+        for (let x = 0; x < nextSize; x++) {
+          const sx = x * 2;
+          next[y * nextSize + x] =
+            0.25 * (prev[sy * size + sx] + prev[sy * size + sx + 1] + prev[(sy + 1) * size + sx] + prev[(sy + 1) * size + sx + 1]);
+        }
+      }
+      mips.push(next);
+      prev = next;
+      size = nextSize;
+    }
+    texMipCache.set(kind, mips);
   }
-  return lut;
+  return mips;
+}
+
+/** Bilinear sample of a tileable LUT of size (mask + 1) using bit-wrap indexing. */
+function sampleTexLut(lut: Float32Array, shift: number, mask: number, u: number, v: number): number {
+  const n = mask + 1;
+  const fx = u * n - 0.5;
+  const fy = v * n - 0.5;
+  const ix = Math.floor(fx);
+  const iy = Math.floor(fy);
+  const ax = fx - ix;
+  const ay = fy - iy;
+  const mx = ix & mask;
+  const my = iy & mask;
+  const ix0 = mx;
+  const ix1 = (mx + 1) & mask;
+  const iy0 = my << shift;
+  const iy1 = ((my + 1) & mask) << shift;
+  const v00 = lut[iy0 | ix0];
+  const v10 = lut[iy0 | ix1];
+  const v01 = lut[iy1 | ix0];
+  const v11 = lut[iy1 | ix1];
+  const top = v00 + (v10 - v00) * ax;
+  const bot = v01 + (v11 - v01) * ax;
+  return top + (bot - top) * ay;
 }
 
 export function prepareScene(asset: CompiledAsset): PreparedScene {
@@ -255,10 +308,20 @@ function makeCamera(
 }
 
 // ---------------------------------------------------------------------------
-// Planar cast shadow
+// Planar cast shadow (rendered at reduced resolution, then bilinearly sampled)
 // ---------------------------------------------------------------------------
 
+export interface ShadowMap {
+  data: Float32Array;
+  w: number;
+  h: number;
+}
+
 function boxBlurH(src: Float32Array, dst: Float32Array, w: number, h: number, radius: number): void {
+  if (radius <= 0) {
+    dst.set(src);
+    return;
+  }
   const inv = 1 / (radius * 2 + 1);
   for (let y = 0; y < h; y++) {
     const row = y * w;
@@ -278,22 +341,28 @@ function boxBlurH(src: Float32Array, dst: Float32Array, w: number, h: number, ra
   }
 }
 
+// Row-major sliding-window vertical blur: keeps a per-column accumulator so
+// every source/destination access is contiguous (cache-friendly).
 function boxBlurV(src: Float32Array, dst: Float32Array, w: number, h: number, radius: number): void {
+  if (radius <= 0) {
+    dst.set(src);
+    return;
+  }
   const inv = 1 / (radius * 2 + 1);
-  for (let x = 0; x < w; x++) {
-    let sum = 0;
-    for (let i = -radius; i <= radius; i++) {
-      const yi = i < 0 ? 0 : i >= h ? h - 1 : i;
-      sum += src[yi * w + x];
-    }
-    for (let y = 0; y < h; y++) {
-      dst[y * w + x] = sum * inv;
-      let addY = y + radius + 1;
-      if (addY >= h) addY = h - 1;
-      let subY = y - radius;
-      if (subY < 0) subY = 0;
-      sum += src[addY * w + x] - src[subY * w + x];
-    }
+  const acc = new Float32Array(w);
+  for (let i = -radius; i <= radius; i++) {
+    const yi = i < 0 ? 0 : i >= h ? h - 1 : i;
+    const off = yi * w;
+    for (let x = 0; x < w; x++) acc[x] += src[off + x];
+  }
+  for (let y = 0; y < h; y++) {
+    const outOff = y * w;
+    for (let x = 0; x < w; x++) dst[outOff + x] = acc[x] * inv;
+    const addY = y + radius + 1 < h ? y + radius + 1 : h - 1;
+    const subY = y - radius > 0 ? y - radius : 0;
+    const addOff = addY * w;
+    const subOff = subY * w;
+    for (let x = 0; x < w; x++) acc[x] += src[addOff + x] - src[subOff + x];
   }
 }
 
@@ -304,17 +373,22 @@ function buildShadowBuffer(
   h: number,
   lightDir: Vec3,
   groundY: number,
-): Float32Array {
-  const buf = new Float32Array(w * h);
+): ShadowMap {
+  // Soft shadows are low-frequency, so rasterize/blur at reduced resolution
+  // (4x fewer pixels on each axis for large frames) and bilinear-upsample later.
+  const div = w >= 800 ? 4 : w >= 320 ? 2 : 1;
+  const sw = Math.max(1, Math.ceil(w / div));
+  const sh = Math.max(1, Math.ceil(h / div));
+  const buf = new Float32Array(sw * sh);
   const [ex, ey, ez] = camera.eye;
   const [rx, ry, rz] = camera.right;
   const [ux, uy, uz] = camera.up;
   const [fx, fy, fz] = camera.forward;
-  const projX = w * 0.5 / (camera.tanHalf * camera.aspect);
-  const projY = h * 0.5 / camera.tanHalf;
+  const projX = sw * 0.5 / (camera.tanHalf * camera.aspect);
+  const projY = sh * 0.5 / camera.tanHalf;
   const lx = lightDir[0], ly = lightDir[1], lz = lightDir[2];
-  if (ly < 1e-3) return buf;
-  const hw = w * 0.5, hh = h * 0.5;
+  if (ly < 1e-3) return { data: buf, w: sw, h: sh };
+  const hw = sw * 0.5, hh = sh * 0.5;
 
   for (const part of prepared.parts) {
     const P = part.positions;
@@ -350,8 +424,8 @@ function buildShadowBuffer(
       let maxY = Math.ceil(Math.max(ay, by, cy));
       if (minX < 0) minX = 0;
       if (minY < 0) minY = 0;
-      if (maxX >= w) maxX = w - 1;
-      if (maxY >= h) maxY = h - 1;
+      if (maxX >= sw) maxX = sw - 1;
+      if (maxY >= sh) maxY = sh - 1;
       if (minX > maxX || minY > maxY) continue;
       const dx0 = cx - bx, dy0 = cy - by;
       const dx1 = ax - cx, dy1 = ay - cy;
@@ -365,7 +439,7 @@ function buildShadowBuffer(
       const stepX2 = sg * dy2, stepY2 = -sg * dx2;
       for (let y = minY; y <= maxY; y++) {
         let e0 = row0, e1 = row1, e2 = row2;
-        const off = y * w;
+        const off = y * sw;
         for (let x = minX; x <= maxX; x++) {
           if (e0 >= 0 && e1 >= 0 && e2 >= 0) buf[off + x] = 1;
           e0 += stepX0;
@@ -378,16 +452,27 @@ function buildShadowBuffer(
       }
     }
   }
-  const radius = Math.max(2, Math.round(w * 0.0075));
-  const tmp = new Float32Array(w * h);
-  // Two-pass separable box blur (~triangle kernel) is plenty for a soft contact shadow.
-  boxBlurH(buf, tmp, w, h, radius);
-  boxBlurV(tmp, buf, w, h, radius);
-  return buf;
+  // Two-scale separable blur: a tight core anchors the object to the floor
+  // (contact shadow) and a wide halo gives a soft studio penumbra.
+  const rTight = Math.max(0, Math.round((w * 0.0022) / div));
+  const rWide = Math.max(1, Math.round((w * 0.0105) / div));
+  const tmp = new Float32Array(sw * sh);
+  const tight = new Float32Array(sw * sh);
+  boxBlurH(buf, tmp, sw, sh, rTight);
+  boxBlurV(tmp, tight, sw, sh, rTight);
+  const wide = new Float32Array(sw * sh);
+  boxBlurH(buf, tmp, sw, sh, rWide);
+  boxBlurV(tmp, wide, sw, sh, rWide);
+  for (let i = 0; i < buf.length; i++) {
+    const v = tight[i] * 0.62 + wide[i] * 0.58;
+    buf[i] = v > 1 ? 1 : v;
+  }
+  return { data: buf, w: sw, h: sh };
 }
 
 // ---------------------------------------------------------------------------
-// Backdrop (display-space sRGB, 0..1) with analytic ground + contact shadow
+// Backdrop (display-space sRGB, 0..1) with analytic ground + contact shadow.
+// Writes only output rows [bandY0, bandY1) into a compact local buffer.
 // ---------------------------------------------------------------------------
 
 function buildBackdrop(
@@ -396,27 +481,29 @@ function buildBackdrop(
   w: number,
   h: number,
   groundY: number,
-  shadow: Float32Array | null,
+  shadow: ShadowMap | null,
   out: Float32Array,
   allowGround = true,
+  bandY0 = 0,
+  bandY1 = h,
 ): void {
   const bg = prepared.background;
-  const edge: Rgb = [bg[0] * 0.42, bg[1] * 0.46, bg[2] * 0.54];
-  const mid: Rgb = [
-    Math.min(1, bg[0] * 1.05 + 0.035),
-    Math.min(1, bg[1] * 1.08 + 0.045),
-    Math.min(1, bg[2] * 1.1 + 0.06),
-  ];
-  const groundCol: Rgb = [
-    Math.min(1, bg[0] * 1.15 + 0.055),
-    Math.min(1, bg[1] * 1.12 + 0.065),
-    Math.min(1, bg[2] * 1.1 + 0.07),
-  ];
-  const shadowCol: Rgb = [bg[0] * 0.16, bg[1] * 0.19, bg[2] * 0.23];
+  // Clean cyclorama studio: gentle vertical gradient, a soft overhead light
+  // pool (dark backdrops only), vignette, and a softly lit floor pool.
+  const topR = Math.min(1, bg[0] + 0.02), topG = Math.min(1, bg[1] + 0.025), topB = Math.min(1, bg[2] + 0.035);
+  const botR = bg[0] * 0.58, botG = bg[1] * 0.60, botB = bg[2] * 0.66;
+  const lum = bg[0] * 0.3 + bg[1] * 0.5 + bg[2] * 0.2;
+  const poolAmt = Math.max(0, 1 - lum * 4.2);
+  const flR = Math.min(1, bg[0] * 1.02 + 0.035);
+  const flG = Math.min(1, bg[1] * 1.02 + 0.042);
+  const flB = Math.min(1, bg[2] * 1.0 + 0.052);
+  const shadowR = bg[0] * 0.14 + 0.004, shadowG = bg[1] * 0.15 + 0.005, shadowB = bg[2] * 0.18 + 0.007;
 
   const size = prepared.bounds.size;
-  const center = prepared.bounds.center;
-  const groundRadius = Math.max(0.5, Math.hypot(size[0], size[2]) * 0.74 + 0.2);
+  const centerX = prepared.bounds.center[0];
+  const centerZ = prepared.bounds.center[2];
+  const groundRadius = Math.max(0.5, Math.hypot(size[0], size[2]) * 0.78 + 0.25);
+  const invGroundRadius = 1 / groundRadius;
   const groundOn = allowGround && camera.eye[1] > groundY + 1e-3;
 
   const [ex, ey, ez] = camera.eye;
@@ -426,57 +513,120 @@ function buildBackdrop(
   const aspect = camera.aspect;
   const tanHalf = camera.tanHalf;
   const invW = 1 / w, invH = 1 / h;
-  // Separable studio glow: exp(-(gx²+gy²)*2.6) = glowX[x] * glowY[y].
-  const glowX = new Float32Array(w);
+
+  // Per-column ray bases and gradient terms (hoisted out of the pixel loop).
+  const colGlow = new Float32Array(w);
+  const colVigX = new Float32Array(w);
+  const colRayX = new Float32Array(w);
+  const colRayY = new Float32Array(w);
+  const colRayZ = new Float32Array(w);
   for (let x = 0; x < w; x++) {
-    const gx = ((x + 0.5) * invW - 0.5) * aspect * 0.92;
-    glowX[x] = Math.exp(-gx * gx * 2.6);
+    const nx = (x + 0.5) * invW;
+    const n2 = nx * 2 - 1;
+    const gx = (nx - 0.5) * aspect * 0.85;
+    colGlow[x] = Math.exp(-gx * gx * 2.0);
+    colVigX[x] = n2 * n2 * 0.82;
+    const ndcX = n2 * tanHalf * aspect;
+    colRayX[x] = fx + rx * ndcX;
+    colRayY[x] = fy + ry * ndcX;
+    colRayZ[x] = fz + rz * ndcX;
   }
 
-  for (let y = 0; y < h; y++) {
+  // Per-column / per-row bilinear shadow taps.
+  let shW = 0, shH = 0;
+  let shCol0: Int32Array | null = null, shCol1: Int32Array | null = null, shColA: Float32Array | null = null;
+  if (shadow) {
+    const sd = shadow.data;
+    shW = shadow.w;
+    shH = shadow.h;
+    shCol0 = new Int32Array(w);
+    shCol1 = new Int32Array(w);
+    shColA = new Float32Array(w);
+    for (let x = 0; x < w; x++) {
+      const sxp = ((x + 0.5) * invW) * shW - 0.5;
+      const ix = Math.floor(sxp);
+      const ax = sxp - ix;
+      shColA[x] = ax;
+      shCol0[x] = ix < 0 ? 0 : ix >= shW ? shW - 1 : ix;
+      shCol1[x] = ix + 1 < 0 ? 0 : ix + 1 >= shW ? shW - 1 : ix + 1;
+    }
+    void sd;
+  }
+  const shadowData = shadow ? shadow.data : null;
+  const invGroundDy = groundOn ? (groundY - ey) : 0;
+
+  for (let y = bandY0; y < bandY1; y++) {
     const ny = (y + 0.5) * invH;
     const ndcY = (1 - ny * 2) * tanHalf;
-    const gy = ny - 0.45;
-    const glowY = Math.exp(-gy * gy * 2.6);
+    const gy = ny - 0.40;
+    const glowY = Math.exp(-gy * gy * 2.0);
+    const vy = ny * 2 - 1;
+    const vy2 = vy * vy;
+    const tGrad = ny * ny * (3 - 2 * ny);
+    const baseR = topR + (botR - topR) * tGrad;
+    const baseG = topG + (botG - topG) * tGrad;
+    const baseB = topB + (botB - topB) * tGrad;
+    const rowPool = glowY * poolAmt;
+    const uxN = ux * ndcY, uyN = uy * ndcY, uzN = uz * ndcY;
+    const dyAdd = ry * 0; // (kept for clarity; ndcX is folded into colRayY)
+    void dyAdd;
+
+    let shRowOff0 = 0, shRowOff1 = 0, shRowA = 0;
+    if (shadowData) {
+      const syp = ((y + 0.5) * invH) * shH - 0.5;
+      const iy = Math.floor(syp);
+      shRowA = syp - iy;
+      const iy0 = iy < 0 ? 0 : iy >= shH ? shH - 1 : iy;
+      const iy1 = iy + 1 < 0 ? 0 : iy + 1 >= shH ? shH - 1 : iy + 1;
+      shRowOff0 = iy0 * shW;
+      shRowOff1 = iy1 * shW;
+    }
+    const outRow = (y - bandY0) * w * 3;
     for (let x = 0; x < w; x++) {
-      const nx = (x + 0.5) * invW;
-      const glow = glowX[x] * glowY;
-      const vfade = 0.84 + 0.16 * (1 - ny);
-      let cr = (edge[0] + (mid[0] - edge[0]) * glow) * vfade;
-      let cg = (edge[1] + (mid[1] - edge[1]) * glow) * vfade;
-      let cb = (edge[2] + (mid[2] - edge[2]) * glow) * vfade;
+      const vigT = Math.sqrt(colVigX[x] + vy2);
+      const vig = vigT <= 0.45 ? 1 : vigT >= 1.5 ? 0.72 : 1 - 0.28 * smoothstep(0.45, 1.5, vigT);
+      const pool = colGlow[x] * rowPool * vig;
+      let cr = baseR * vig + 0.070 * pool;
+      let cg = baseG * vig + 0.082 * pool;
+      let cb = baseB * vig + 0.100 * pool;
 
       if (groundOn) {
-        const ndcX = (nx * 2 - 1) * tanHalf * aspect;
-        const dx = fx + rx * ndcX + ux * ndcY;
-        const dy = fy + ry * ndcX + uy * ndcY;
-        const dz = fz + rz * ndcX + uz * ndcY;
+        const dy = colRayY[x] + uyN;
         if (dy < -1e-6) {
-          const t = (groundY - ey) / dy;
-          if (t > 0) {
-            const hx = ex + dx * t, hz = ez + dz * t;
-            const ddx = hx - center[0], ddz = hz - center[2];
-            const radial = Math.sqrt(ddx * ddx + ddz * ddz) / groundRadius;
-            const fade = 1 - smoothstep(0.4, 1.0, radial);
-            if (fade > 0.001) {
-              const k = fade * 0.9;
-              cr += (groundCol[0] - cr) * k;
-              cg += (groundCol[1] - cg) * k;
-              cb += (groundCol[2] - cb) * k;
-              if (shadow) {
-                const sh = shadow[y * w + x];
-                if (sh > 0.002) {
-                  const sk = Math.min(1, sh) * 0.66 * fade;
-                  cr += (shadowCol[0] - cr) * sk;
-                  cg += (shadowCol[1] - cg) * sk;
-                  cb += (shadowCol[2] - cb) * sk;
+          const tt = invGroundDy / dy;
+          if (tt > 0) {
+            const hx = ex + (colRayX[x] + uxN) * tt;
+            const hz = ez + (colRayZ[x] + uzN) * tt;
+            const ddx = hx - centerX, ddz = hz - centerZ;
+            const radial = Math.sqrt(ddx * ddx + ddz * ddz) * invGroundRadius;
+            if (radial < 1.0) {
+              const fade = radial <= 0.34 ? 1 : 1 - smoothstep(0.34, 1.0, radial);
+              if (fade > 0.001) {
+                const k = fade * 0.92;
+                const near = 1 - radial;
+                cr += (flR + 0.035 * near - cr) * k;
+                cg += (flG + 0.038 * near - cg) * k;
+                cb += (flB + 0.042 * near - cb) * k;
+                if (shadowData) {
+                  const c0 = shCol0![x], c1 = shCol1![x], ax = shColA![x], ay = shRowA;
+                  const o00 = shRowOff0 + c0, o10 = shRowOff0 + c1;
+                  const o01 = shRowOff1 + c0, o11 = shRowOff1 + c1;
+                  const topS = shadowData[o00] + (shadowData[o10] - shadowData[o00]) * ax;
+                  const botS = shadowData[o01] + (shadowData[o11] - shadowData[o01]) * ax;
+                  const sh = topS + (botS - topS) * ay;
+                  if (sh > 0.002) {
+                    const sk = (sh > 1 ? 1 : sh) * 0.84 * fade;
+                    cr += (shadowR - cr) * sk;
+                    cg += (shadowG - cg) * sk;
+                    cb += (shadowB - cb) * sk;
+                  }
                 }
               }
             }
           }
         }
       }
-      const o = (y * w + x) * 3;
+      const o = outRow + x * 3;
       out[o] = cr;
       out[o + 1] = cg;
       out[o + 2] = cb;
@@ -495,8 +645,21 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   const mode: RenderMode = opts.mode ?? "beauty";
   const directSrgb = mode === "normals" || mode === "albedo" || mode === "uv" || mode === "wireframe";
   const ssaoOn = opts.ssao !== false && (mode === "beauty" || mode === "clay");
-  const lineWidth = opts.lineWidth ?? Math.max(0.85, ssaa * 0.8);
+  const lineWidth = opts.lineWidth ?? Math.max(0.8, ssaa * 0.55);
   const RW = W * ssaa, RH = H * ssaa;
+  // Optional row band: output rows [bandY0, bandY1). A halo of extra rows is
+  // rasterized above and below so SSAO samples never see holes at band seams.
+  const bandY0 = opts.band ? Math.max(0, Math.min(H, Math.floor(opts.band[0]))) : 0;
+  const bandY1 = opts.band ? Math.max(bandY0, Math.min(H, Math.ceil(opts.band[1]))) : H;
+  const outH = Math.max(1, bandY1 - bandY0);
+  const baseRadius = Math.max(2.5, Math.min(10, W * 0.0075));
+  const aoStep = ssaoOn ? (W * H >= 180000 ? 2 : 1) : 0;
+  const haloOut = ssaoOn ? Math.ceil(baseRadius) + aoStep + 2 : 0;
+  const renderY0 = Math.max(0, bandY0 - haloOut);
+  const renderY1 = Math.min(H, bandY1 + haloOut);
+  const rBandY0 = renderY0 * ssaa;
+  const rBandY1 = renderY1 * ssaa - 1;
+  const RHb = rBandY1 - rBandY0 + 1;
   const fov = opts.fov ?? 30;
   const fill = opts.fill ?? 0.84;
   const camera = makeCamera(
@@ -517,21 +680,24 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   const [ux, uy, uz] = camera.up;
   const lightDir = (a: number, b: number, c: number): Vec3 =>
     normalize([rx * a + ux * b + fx * c, ry * a + uy * b + fy * c, rz * a + uz * b + fz * c]);
-  const keyDir = lightDir(-0.52, 0.72, -0.62);
-  const fillDir = lightDir(0.78, 0.16, -0.36);
-  const rimDir = lightDir(-0.22, 0.52, 0.86);
-  const keyR = 1.0 * 2.15, keyG = 0.94 * 2.15, keyB = 0.84 * 2.15;
-  const fillR = 0.55 * 0.62, fillG = 0.72 * 0.62, fillB = 1.0 * 0.62;
-  const rimR = 0.62 * 1.25, rimG = 0.8 * 1.25, rimB = 1.0 * 1.25;
+  const keyDir = lightDir(-0.5, 0.86, -0.58);
+  const fillDir = lightDir(0.82, 0.22, -0.34);
+  const rimDir = lightDir(-0.26, 0.5, 0.86);
+  const kDx = keyDir[0], kDy = keyDir[1], kDz = keyDir[2];
+  const fDx = fillDir[0], fDy = fillDir[1], fDz = fillDir[2];
+  const rDx = rimDir[0], rDy = rimDir[1], rDz = rimDir[2];
+  const keyR = 1.0 * 2.3, keyG = 0.945 * 2.3, keyB = 0.855 * 2.3;
+  const fillR = 0.58 * 0.58, fillG = 0.72 * 0.58, fillB = 0.98 * 0.58;
+  const rimR = 0.66 * 1.45, rimG = 0.82 * 1.45, rimB = 1.0 * 1.45;
 
   // Backdrop + shadow.
-  const shadowOn = mode === "beauty" && opts.ground !== false && opts.shadow !== false && keyDir[1] > 0.08;
+  const shadowOn = mode === "beauty" && opts.ground !== false && opts.shadow !== false && kDy > 0.08;
   const shadow = shadowOn ? buildShadowBuffer(prepared, camera, W, H, keyDir, groundY) : null;
-  const bgBuf = new Float32Array(W * H * 3);
-  buildBackdrop(prepared, camera, W, H, groundY, shadow, bgBuf, mode === "beauty" || mode === "clay");
+  const bgBuf = new Float32Array(W * outH * 3);
+  buildBackdrop(prepared, camera, W, H, groundY, shadow, bgBuf, mode === "beauty" || mode === "clay", bandY0, bandY1);
 
-  const color = new Float32Array(RW * RH * 3);
-  const depth = new Float32Array(RW * RH).fill(Infinity);
+  const color = new Float32Array(RW * RHb * 3);
+  const depth = new Float32Array(RW * RHb).fill(Infinity);
 
   const [ex, ey, ez] = camera.eye;
   const projX = RW * 0.5 / (camera.tanHalf * camera.aspect);
@@ -539,8 +705,9 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   const halfW = RW * 0.5, halfH = RH * 0.5;
   const near = 0.05;
 
-  const skyR = 0.17, skyG = 0.23, skyB = 0.32;
-  const grR = 0.16, grG = 0.11, grB = 0.08;
+  const skyR = 0.145, skyG = 0.19, skyB = 0.26;
+  const grR = 0.12, grG = 0.092, grB = 0.072;
+  const worldPerRenderPx = (camera.tanHalf * 2) / RH;
 
   // Camera basis scalars for projection.
   const crx = camera.right[0], cry = camera.right[1], crz = camera.right[2];
@@ -579,7 +746,9 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
     const specLut = clay ? CLAY_SPEC_LUT : mat.specLut;
     const er = clay ? 0 : mat.er, eg = clay ? 0 : mat.eg, eb = clay ? 0 : mat.eb;
     const doubleSided = mat.doubleSided;
-    const texLut = mat.tex !== null && (mode === "beauty" || mode === "albedo") ? getTextureLut(mat.tex) : null;
+    const texMips = mat.tex !== null && (mode === "beauty" || mode === "albedo") ? getTextureMips(mat.tex) : null;
+    const envK = (0.42 + 0.58 * mat.metal) * (0.55 + 0.45 * (1 - mat.rough));
+    const sheenK = 0.16 + 0.34 * (1 - mat.rough);
 
     for (let t = 0; t < idx.length; t += 3) {
       const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
@@ -599,9 +768,9 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
       let minY = Math.floor(Math.min(ay, by, cy));
       let maxY = Math.ceil(Math.max(ay, by, cy));
       if (minX < 0) minX = 0;
-      if (minY < 0) minY = 0;
+      if (minY < rBandY0) minY = rBandY0;
       if (maxX >= RW) maxX = RW - 1;
-      if (maxY >= RH) maxY = RH - 1;
+      if (maxY > rBandY1) maxY = rBandY1;
       if (minX > maxX || minY > maxY) continue;
 
       const sg = front ? 1 : -1;
@@ -637,7 +806,7 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
 
       for (let y = minY; y <= maxY; y++) {
         let e0 = row0, e1 = row1, e2 = row2;
-        const rowIdx = y * RW;
+        const rowIdx = (y - rBandY0) * RW;
         for (let x = minX; x <= maxX; x++) {
           if (e0 >= 0 && e1 >= 0 && e2 >= 0) {
             const b0 = e0 * invArea, b1 = e1 * invArea, b2 = e2 * invArea;
@@ -678,25 +847,23 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
               }
               const ndv = Math.max(0, nx * vx + ny * vy + nz * vz);
 
-              // Optional procedural texture (box-projected 0.5 m tiles) for beauty/albedo.
+              // Procedural texture via triplanar sampling of a mip chain (0.5 m tiles),
+              // so curved surfaces stay smooth with no projection seams.
               let pat = 1;
-              if (texLut !== null) {
-                const ta = nx < 0 ? -nx : nx, tb = ny < 0 ? -ny : ny, tc = nz < 0 ? -nz : nz;
-                let tu: number, tv: number;
-                if (tb >= ta && tb >= tc) { tu = wx * 0.5; tv = wz * 0.5; }
-                else if (ta >= tc) { tu = wz * 0.5; tv = wy * 0.5; }
-                else { tu = wx * 0.5; tv = wy * 0.5; }
-                // Bilinear sample of the tileable LUT (period 1).
-                const fx = tu * TEX_LUT_SIZE - 0.5, fy = tv * TEX_LUT_SIZE - 0.5;
-                const ix = Math.floor(fx), iy = Math.floor(fy);
-                const ax = fx - ix, ay = fy - iy;
-                const ix0 = ix & TEX_LUT_MASK, iy0 = (iy & TEX_LUT_MASK) << 8;
-                const ix1 = (ix0 + 1) & TEX_LUT_MASK, iy1 = (((iy & TEX_LUT_MASK) + 1) & TEX_LUT_MASK) << 8;
-                const v00 = texLut[iy0 | ix0], v10 = texLut[iy0 | ix1];
-                const v01 = texLut[iy1 | ix0], v11 = texLut[iy1 | ix1];
-                const top = v00 + (v10 - v00) * ax;
-                const bot = v01 + (v11 - v01) * ax;
-                pat = top + (bot - top) * ay;
+              if (texMips !== null) {
+                const mipRatio = zf * worldPerRenderPx * 128;
+                const mip = mipRatio < 1.6 ? 0 : mipRatio < 3.2 ? 1 : mipRatio < 6.4 ? 2 : 3;
+                const lut = texMips[mip];
+                const shift = 8 - mip;
+                const mask = (TEX_LUT_SIZE >> mip) - 1;
+                const awx = nx < 0 ? -nx : nx, awy = ny < 0 ? -ny : ny, awz = nz < 0 ? -nz : nz;
+                let wxw = awx * awx, wyw = awy * awy, wzw = awz * awz;
+                const wsum = wxw + wyw + wzw;
+                if (wsum > 1e-6) { wxw /= wsum; wyw /= wsum; wzw /= wsum; } else { wxw = 0; wyw = 1; wzw = 0; }
+                pat = 0;
+                if (wxw > 0.02) pat += wxw * sampleTexLut(lut, shift, mask, wz * 0.5, wy * 0.5);
+                if (wyw > 0.02) pat += wyw * sampleTexLut(lut, shift, mask, wx * 0.5, wz * 0.5);
+                if (wzw > 0.02) pat += wzw * sampleTexLut(lut, shift, mask, wx * 0.5, wy * 0.5);
               }
 
               let outR: number, outG: number, outB: number;
@@ -705,122 +872,121 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
                 outG = ny * 0.5 + 0.5;
                 outB = nz * 0.5 + 0.5;
               } else if (mode === "albedo") {
-                outR = mat.sr * pat;
-                outG = mat.sg * pat;
-                outB = mat.sb * pat;
+                // Albedo with a gentle studio light so the shape reads at a glance.
+                const shade = 0.66 + 0.34 * Math.max(0, nx * kDx + ny * kDy + nz * kDz) + 0.06 * (0.5 + 0.5 * ny);
+                outR = mat.sr * pat * shade;
+                outG = mat.sg * pat * shade;
+                outB = mat.sb * pat * shade;
               } else if (mode === "uv") {
-                // Procedural box-projected UVs (dominant normal axis) with a 0.5 m checker.
-                const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+                // Procedural box-projected UVs (dominant normal axis) with a 1 m checker.
+                const axn = Math.abs(nx), ayn = Math.abs(ny), azn = Math.abs(nz);
                 let u: number, v: number;
-                if (ay >= ax && ay >= az) { u = wx * 0.5; v = wz * 0.5; }
-                else if (ax >= az) { u = wz * 0.5; v = wy * 0.5; }
+                if (ayn >= axn && ayn >= azn) { u = wx * 0.5; v = wz * 0.5; }
+                else if (axn >= azn) { u = wz * 0.5; v = wy * 0.5; }
                 else { u = wx * 0.5; v = wy * 0.5; }
                 const cu = Math.floor(u * 2), cv = Math.floor(v * 2);
                 const chk = ((cu + cv) & 1) === 0;
-                let cr = chk ? 0.86 : 0.22, cg = chk ? 0.80 : 0.30, cb = chk ? 0.66 : 0.42;
+                let cr = chk ? 0.88 : 0.25, cg = chk ? 0.85 : 0.31, cb = chk ? 0.77 : 0.43;
                 const fu = u * 2 - cu, fv = v * 2 - cv;
-                if (fu < 0.045 || fv < 0.045) { cr = 0.98; cg = 0.95; cb = 0.84; }
-                const shade = 0.58 + 0.42 * Math.max(0, nx * keyDir[0] + ny * keyDir[1] + nz * keyDir[2]);
+                if (fu < 0.04 || fv < 0.04) { cr = 0.98; cg = 0.95; cb = 0.84; }
+                const shade = 0.62 + 0.38 * Math.max(0, nx * kDx + ny * kDy + nz * kDz);
                 outR = cr * shade;
                 outG = cg * shade;
                 outB = cb * shade;
               } else if (mode === "wireframe") {
                 const edge = Math.min(b0 * h0, b1 * h1, b2 * h2);
+                const ndlW = Math.max(0, nx * kDx + ny * kDy + nz * kDz);
                 if (edge < lineWidth) {
-                  outR = 0.96;
-                  outG = 0.86;
-                  outB = 0.50;
+                  // Amber edges over a cool, restrained surface so topology reads clearly.
+                  outR = 0.97;
+                  outG = 0.82;
+                  outB = 0.44;
                 } else {
-                  const shade = 0.30 + 0.55 * Math.max(0, nx * keyDir[0] + ny * keyDir[1] + nz * keyDir[2]) + 0.18 * (0.5 + 0.5 * ny);
-                  outR = mat.sr * shade;
-                  outG = mat.sg * shade;
-                  outB = mat.sb * shade;
+                  const shade = 0.24 + 0.56 * ndlW + 0.2 * (0.5 + 0.5 * ny);
+                  outR = (0.25 + mat.sr * 0.24) * shade;
+                  outG = (0.29 + mat.sg * 0.24) * shade;
+                  outB = (0.36 + mat.sb * 0.24) * shade;
                 }
               } else {
-                // Hemisphere ambient.
+                // Hemisphere ambient on textured albedo.
                 const hemi = 0.5 + 0.5 * ny;
                 const g0 = 1 - hemi;
-                outR = mr * mamb * (skyR * hemi + grR * g0) + er;
-                outG = mg * mamb * (skyG * hemi + grG * g0) + eg;
-                outB = mb * mamb * (skyB * hemi + grB * g0) + eb;
+                const ar = mr * pat, ag = mg * pat, ab = mb * pat;
+                outR = ar * mamb * (skyR * hemi + grR * g0) + er;
+                outG = ag * mamb * (skyG * hemi + grG * g0) + eg;
+                outB = ab * mamb * (skyB * hemi + grB * g0) + eb;
               }
               if (mode === "beauty" || mode === "clay") {
+                const ar = mr * pat, ag = mg * pat, ab = mb * pat;
 
-              // Key light (warm) + specular.
-              const ndlKey = nx * keyDir[0] + ny * keyDir[1] + nz * keyDir[2];
-              if (ndlKey > 0) {
-                outR += mr * mdiff * keyR * ndlKey;
-                outG += mg * mdiff * keyG * ndlKey;
-                outB += mb * mdiff * keyB * ndlKey;
-                let hx = keyDir[0] + vx, hy = keyDir[1] + vy, hz = keyDir[2] + vz;
-                const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
-                hx *= hl; hy *= hl; hz *= hl;
-                const ndh = nx * hx + ny * hy + nz * hz;
-                const sp = sampleSpecLut(specLut, ndh);
-                outR += f0r * keyR * sp;
-                outG += f0g * keyG * sp;
-                outB += f0b * keyB * sp;
-              }
+                // Key light (warm) + specular.
+                const ndlKey = nx * kDx + ny * kDy + nz * kDz;
+                if (ndlKey > 0) {
+                  outR += ar * mdiff * keyR * ndlKey;
+                  outG += ag * mdiff * keyG * ndlKey;
+                  outB += ab * mdiff * keyB * ndlKey;
+                  let hx = kDx + vx, hy = kDy + vy, hz = kDz + vz;
+                  const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
+                  hx *= hl; hy *= hl; hz *= hl;
+                  const ndh = nx * hx + ny * hy + nz * hz;
+                  const sp = sampleSpecLut(specLut, ndh);
+                  outR += f0r * keyR * sp;
+                  outG += f0g * keyG * sp;
+                  outB += f0b * keyB * sp;
+                }
 
-              // Fill light (cool, low).
-              const ndlFill = nx * fillDir[0] + ny * fillDir[1] + nz * fillDir[2];
-              if (ndlFill > 0) {
-                outR += mr * mdiff * fillR * ndlFill;
-                outG += mg * mdiff * fillG * ndlFill;
-                outB += mb * mdiff * fillB * ndlFill;
-                let hx = fillDir[0] + vx, hy = fillDir[1] + vy, hz = fillDir[2] + vz;
-                const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
-                hx *= hl; hy *= hl; hz *= hl;
-                const ndh = nx * hx + ny * hy + nz * hz;
-                const sp = sampleSpecLut(specLut, ndh);
-                outR += f0r * fillR * sp;
-                outG += f0g * fillG * sp;
-                outB += f0b * fillB * sp;
-              }
+                // Fill light (cool, low).
+                const ndlFill = nx * fDx + ny * fDy + nz * fDz;
+                if (ndlFill > 0) {
+                  outR += ar * mdiff * fillR * ndlFill;
+                  outG += ag * mdiff * fillG * ndlFill;
+                  outB += ab * mdiff * fillB * ndlFill;
+                  let hx = fDx + vx, hy = fDy + vy, hz = fDz + vz;
+                  const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
+                  hx *= hl; hy *= hl; hz *= hl;
+                  const ndh = nx * hx + ny * hy + nz * hz;
+                  const sp = sampleSpecLut(specLut, ndh);
+                  outR += f0r * fillR * sp;
+                  outG += f0g * fillG * sp;
+                  outB += f0b * fillB * sp;
+                }
 
-              // Rim light (cool from behind) + specular.
-              const ndlRim = nx * rimDir[0] + ny * rimDir[1] + nz * rimDir[2];
-              if (ndlRim > 0) {
-                outR += mr * mdiff * rimR * ndlRim;
-                outG += mg * mdiff * rimG * ndlRim;
-                outB += mb * mdiff * rimB * ndlRim;
-                let hx = rimDir[0] + vx, hy = rimDir[1] + vy, hz = rimDir[2] + vz;
-                const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
-                hx *= hl; hy *= hl; hz *= hl;
-                const ndh = nx * hx + ny * hy + nz * hz;
-                const sp = sampleSpecLut(specLut, ndh);
-                outR += f0r * rimR * sp;
-                outG += f0g * rimG * sp;
-                outB += f0b * rimB * sp;
-              }
+                // Rim light (cool from behind) + specular.
+                const ndlRim = nx * rDx + ny * rDy + nz * rDz;
+                if (ndlRim > 0) {
+                  outR += ar * mdiff * rimR * ndlRim;
+                  outG += ag * mdiff * rimG * ndlRim;
+                  outB += ab * mdiff * rimB * ndlRim;
+                  let hx = rDx + vx, hy = rDy + vy, hz = rDz + vz;
+                  const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
+                  hx *= hl; hy *= hl; hz *= hl;
+                  const ndh = nx * hx + ny * hy + nz * hz;
+                  const sp = sampleSpecLut(specLut, ndh);
+                  outR += f0r * rimR * sp;
+                  outG += f0g * rimG * sp;
+                  outB += f0b * rimB * sp;
+                }
 
-              // Environment reflection: fake studio dome (sky above, warm floor below)
-              // weighted by Schlick Fresnel so metals read as metal without an IBL.
-              const rdot = 2 * ndv;
-              const rfy = rdot * ny - vy;
-              const upMix = smoothstep(-0.35, 0.65, rfy);
-              const rfyPos = rfy > 0 ? rfy : 0;
-              const rfy3 = rfyPos * rfyPos * rfyPos;
-              const envR = 0.11 + (0.58 + 0.5 * rfy3) * upMix;
-              const envG = 0.12 + (0.68 + 0.52 * rfy3) * upMix;
-              const envB = 0.15 + (0.84 + 0.55 * rfy3) * upMix;
-              const om = 1 - ndv;
-              const om2 = om * om;
-              const om5 = om2 * om2 * om;
-              const envK = (0.42 + 0.58 * mat.metal) * (0.55 + 0.45 * (1 - mat.rough));
-              outR += envR * (f0r + (1 - f0r) * om5) * envK;
-              outG += envG * (f0g + (1 - f0g) * om5) * envK;
-              outB += envB * (f0b + (1 - f0b) * om5) * envK;
-              // Soft grazing sheen.
-              const fres = om5 * (0.16 + 0.34 * (1 - mat.rough));
-              outR += skyR * fres;
-              outG += skyG * fres;
-              outB += skyB * fres;
-              if (pat !== 1) {
-                outR *= pat;
-                outG *= pat;
-                outB *= pat;
-              }
+                // Environment reflection: fake studio dome (sky above, warm floor below)
+                // weighted by Schlick Fresnel so metals read as metal without an IBL.
+                const rfy = 2 * ndv * ny - vy;
+                const upMix = smoothstep(-0.35, 0.65, rfy);
+                const rfyPos = rfy > 0 ? rfy : 0;
+                const rfy3 = rfyPos * rfyPos * rfyPos;
+                const envR = 0.11 + (0.58 + 0.5 * rfy3) * upMix;
+                const envG = 0.12 + (0.68 + 0.52 * rfy3) * upMix;
+                const envB = 0.15 + (0.84 + 0.55 * rfy3) * upMix;
+                const om = 1 - ndv;
+                const om2 = om * om;
+                const om5 = om2 * om2 * om;
+                outR += envR * (f0r + (1 - f0r) * om5) * envK;
+                outG += envG * (f0g + (1 - f0g) * om5) * envK;
+                outB += envB * (f0b + (1 - f0b) * om5) * envK;
+                // Soft grazing sheen.
+                const fres = om5 * sheenK;
+                outR += skyR * fres;
+                outG += skyG * fres;
+                outB += skyB * fres;
               }
 
               const o = idxPix * 3;
@@ -848,16 +1014,23 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   }
 
   // Screen-space ambient occlusion on the depth buffer (beauty/clay only).
-  // 8 directions x 3 radii around each covered pixel; closer neighbours darken crevices.
-  const aoBuf = ssaoOn ? new Float32Array(W * H).fill(1) : null;
-  if (aoBuf) {
-    const baseRadius = Math.max(2.5, Math.min(10, W * 0.0075));
+  // Computed on a half-resolution grid for large frames, then bilinearly
+  // upsampled while resolving: low-frequency contact shading for 1/4 the work.
+  let aoW = 0, aoY0 = 0, aoY1 = -1;
+  let aoBuf: Float32Array | null = null;
+  let aoColX0: Int32Array | null = null, aoColX1: Int32Array | null = null, aoColTX: Float32Array | null = null;
+  if (aoStep > 0) {
+    aoW = Math.ceil(W / aoStep);
+    const aoH = Math.ceil(H / aoStep);
+    aoY0 = Math.max(0, Math.floor(bandY0 / aoStep) - 1);
+    aoY1 = Math.min(aoH - 1, Math.floor((bandY1 - 1) / aoStep) + 1);
+    const aoRows = Math.max(1, aoY1 - aoY0 + 1);
+    aoBuf = new Float32Array(aoW * aoRows).fill(1);
     const dirs: Array<[number, number]> = [
       [1, 0], [0.7071, 0.7071], [0, 1], [-0.7071, 0.7071],
       [-1, 0], [-0.7071, -0.7071], [0, -1], [0.7071, -0.7071],
     ];
-    const radii = [0.4, 0.7, 1.0];
-    // Precompute integer pixel offsets for all 8 directions x 3 radii.
+    const radii = [0.55, 1.0];
     const sampleCount = dirs.length * radii.length;
     const offX = new Int32Array(sampleCount);
     const offY = new Int32Array(sampleCount);
@@ -873,22 +1046,26 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
       }
     }
     const half = ssaa >> 1;
-    for (let y = 0; y < H; y++) {
-      const scy = y * ssaa + half;
-      const scx0 = half;
-      for (let x = 0; x < W; x++) {
-        const scx = x * ssaa + scx0;
-        const row0 = scy * RW;
+    for (let ay = aoY0; ay <= aoY1; ay++) {
+      const oy = Math.min(H - 1, ay * aoStep);
+      const scy = oy * ssaa + half;
+      const scyLocal = scy - rBandY0;
+      if (scyLocal < 0 || scyLocal >= RHb) continue;
+      const row0 = scyLocal * RW;
+      const aoRow = (ay - aoY0) * aoW;
+      for (let ax = 0; ax < aoW; ax++) {
+        const ox = Math.min(W - 1, ax * aoStep);
+        const scx = ox * ssaa + half;
         const ref = depth[row0 + scx];
         if (ref >= 1e30) continue;
         let occ = 0;
         let weight = 0;
         const invDepthScale = 1 / Math.max(1e-4, ref * 0.16);
         for (let k = 0; k < sampleCount; k++) {
-          const px = scx + offX[k];
-          const py = scy + offY[k];
-          if (px < 0 || py < 0 || px >= RW || py >= RH) continue;
-          const nd = depth[py * RW + px];
+          const pxx = scx + offX[k];
+          const pyy = scyLocal + offY[k];
+          if (pxx < 0 || pyy < 0 || pxx >= RW || pyy >= RHb) continue;
+          const nd = depth[pyy * RW + pxx];
           const w = offW[k];
           weight += w;
           if (nd < 1e30 && nd < ref - 1e-4) {
@@ -899,73 +1076,124 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
         const ao = weight > 0 ? occ / weight : 0;
         const centerNear = depth[row0 + (scx + 1 < RW ? scx + 1 : scx)];
         const edgeBoost = centerNear < ref - 1e-4 ? 0.12 : 0;
-        aoBuf[y * W + x] = Math.max(0.35, 1 - (ao * 0.85 + edgeBoost));
+        aoBuf[aoRow + ax] = Math.max(0.35, 1 - (ao * 0.85 + edgeBoost));
+      }
+    }
+    if (aoStep > 1) {
+      aoColX0 = new Int32Array(W);
+      aoColX1 = new Int32Array(W);
+      aoColTX = new Float32Array(W);
+      const maxX = aoW - 1;
+      for (let x = 0; x < W; x++) {
+        const gx = x / aoStep;
+        const ix = Math.floor(gx);
+        aoColTX[x] = gx - ix;
+        aoColX0[x] = ix < 0 ? 0 : ix > maxX ? maxX : ix;
+        aoColX1[x] = ix + 1 < 0 ? 0 : ix + 1 > maxX ? maxX : ix + 1;
       }
     }
   }
 
   // Resolve supersamples to RGBA8 with a touch of dithering.
-  const out = new Uint8Array(W * H * 4);
+  const out = new Uint8Array(W * outH * 4);
   const invSamples = 1 / (ssaa * ssaa);
-  for (let y = 0; y < H; y++) {
+  const fullSamples = ssaa * ssaa;
+  const transparent = Boolean(opts.transparent);
+  const ssaaStep = ssaa;
+  for (let y = bandY0; y < bandY1; y++) {
+    const oy = y - bandY0;
+    const bgRow = oy * W;
+    // AO bilinear taps for this output row.
+    let aoRowA0 = 0, aoRowA1 = 0, aoTY = 0;
+    if (aoBuf) {
+      const gy = y / aoStep;
+      const iy = Math.floor(gy);
+      aoTY = gy - iy;
+      const clampAy = (v: number): number => (v < aoY0 ? aoY0 : v > aoY1 ? aoY1 : v);
+      aoRowA0 = (clampAy(iy) - aoY0) * aoW;
+      aoRowA1 = (clampAy(iy + 1) - aoY0) * aoW;
+    }
+    const yRenderBase = y * ssaaStep;
     for (let x = 0; x < W; x++) {
+      const xRender = x * ssaaStep;
       let ar = 0, ag = 0, ab = 0;
       let covered = 0;
-      for (let sy = 0; sy < ssaa; sy++) {
-        const row = (y * ssaa + sy) * RW + x * ssaa;
-        for (let sx = 0; sx < ssaa; sx++) {
-          const idxPix = row + sx;
-          if (depth[idxPix] < 1e30) {
-            const o = idxPix * 3;
-            ar += color[o];
-            ag += color[o + 1];
-            ab += color[o + 2];
+      for (let sy = 0; sy < ssaaStep; sy++) {
+        const rowBase = (yRenderBase + sy - rBandY0) * RW + xRender;
+        for (let sx = 0; sx < ssaaStep; sx++) {
+          const di = rowBase + sx;
+          if (depth[di] < 1e30) {
+            const co = di * 3;
+            ar += color[co];
+            ag += color[co + 1];
+            ab += color[co + 2];
             covered++;
-          } else if (!opts.transparent) {
-            const o = (y * W + x) * 3;
-            ar += bgBuf[o];
-            ag += bgBuf[o + 1];
-            ab += bgBuf[o + 2];
           }
         }
       }
-      const o = (y * W + x) * 4;
+      const o = (oy * W + x) * 4;
       if (covered === 0) {
-        if (opts.transparent) {
-          out[o] = 0;
-          out[o + 1] = 0;
-          out[o + 2] = 0;
-          out[o + 3] = 0;
+        if (transparent) {
+          out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 0;
           continue;
         }
-        ar *= invSamples;
-        ag *= invSamples;
-        ab *= invSamples;
-      } else if (opts.transparent) {
+        const bgO = (bgRow + x) * 3;
+        const n1 = 0.06711056 * x + 0.00583715 * y;
+        const ign = 52.9829189 * (n1 - Math.floor(n1));
+        const dither = (ign - Math.floor(ign)) - 0.5;
+        out[o] = Math.max(0, Math.min(255, Math.round(bgBuf[bgO] * 255 + dither)));
+        out[o + 1] = Math.max(0, Math.min(255, Math.round(bgBuf[bgO + 1] * 255 + dither)));
+        out[o + 2] = Math.max(0, Math.min(255, Math.round(bgBuf[bgO + 2] * 255 + dither)));
+        out[o + 3] = 255;
+        continue;
+      }
+      let aoK = 1;
+      if (aoBuf) {
+        let ax0: number, ax1: number, tx: number;
+        if (aoStep > 1) {
+          ax0 = aoColX0![x]; ax1 = aoColX1![x]; tx = aoColTX![x];
+        } else {
+          const gx = x / aoStep;
+          const ix = Math.floor(gx);
+          tx = gx - ix;
+          ax0 = ix < 0 ? 0 : ix >= aoW ? aoW - 1 : ix;
+          ax1 = ix + 1 < 0 ? 0 : ix + 1 >= aoW ? aoW - 1 : ix + 1;
+        }
+        const a00 = aoBuf[aoRowA0 + ax0], a10 = aoBuf[aoRowA0 + ax1];
+        const a01 = aoBuf[aoRowA1 + ax0], a11 = aoBuf[aoRowA1 + ax1];
+        const topA = a00 + (a10 - a00) * tx;
+        const botA = a01 + (a11 - a01) * tx;
+        aoK = topA + (botA - topA) * aoTY;
+      }
+      if (transparent) {
         ar /= covered;
         ag /= covered;
         ab /= covered;
       } else {
+        if (covered < fullSamples) {
+          const miss = fullSamples - covered;
+          const bgO = (bgRow + x) * 3;
+          ar += bgBuf[bgO] * miss;
+          ag += bgBuf[bgO + 1] * miss;
+          ab += bgBuf[bgO + 2] * miss;
+        }
         ar *= invSamples;
         ag *= invSamples;
         ab *= invSamples;
       }
-      if (aoBuf && covered > 0) {
-        const k = aoBuf[y * W + x];
-        ar *= k;
-        ag *= k;
-        ab *= k;
-      }
+      ar *= aoK;
+      ag *= aoK;
+      ab *= aoK;
       const n1 = 0.06711056 * x + 0.00583715 * y;
       const ign = 52.9829189 * (n1 - Math.floor(n1));
       const dither = (ign - Math.floor(ign)) - 0.5;
       out[o] = Math.max(0, Math.min(255, Math.round(ar * 255 + dither)));
       out[o + 1] = Math.max(0, Math.min(255, Math.round(ag * 255 + dither)));
       out[o + 2] = Math.max(0, Math.min(255, Math.round(ab * 255 + dither)));
-      out[o + 3] = opts.transparent ? Math.round((covered / (ssaa * ssaa)) * 255) : 255;
+      out[o + 3] = transparent ? Math.round((covered / fullSamples) * 255) : 255;
     }
   }
-  return { width: W, height: H, rgba: out };
+  return { width: W, height: outH, rgba: out };
 }
 
 export function renderView(asset: CompiledAsset, opts: ViewOptions): RenderedImage {
@@ -977,29 +1205,53 @@ export function renderView(asset: CompiledAsset, opts: ViewOptions): RenderedIma
 // ---------------------------------------------------------------------------
 
 export interface HeroOptions {
+  /** Square edge in pixels (convenience; keeps legacy square output). */
   size?: number;
+  /** Explicit output width in pixels (default 1280). */
+  width?: number;
+  /** Explicit output height in pixels (default 960 at 4:3). */
+  height?: number;
   ssaa?: number;
   azimuth?: number;
   elevation?: number;
   fov?: number;
   fill?: number;
   ssao?: boolean;
+  /** @internal Render one horizontal band [y0, y1) for parallel rendering. */
+  band?: [number, number];
 }
 
-export function renderHero(asset: CompiledAsset, opts: HeroOptions = {}): RenderedImage {
-  const size = opts.size ?? 1024;
-  return renderViewPrepared(prepareScene(asset), {
-    width: size,
-    height: size,
+/** Resolve hero output dimensions (default 4:3, 1280x960). */
+export function heroDimensions(opts: HeroOptions = {}): { width: number; height: number } {
+  if (opts.size !== undefined && opts.width === undefined && opts.height === undefined) {
+    const size = Math.max(8, Math.floor(opts.size));
+    return { width: size, height: size };
+  }
+  const width = Math.max(8, Math.floor(opts.width ?? 1280));
+  const height = Math.max(8, Math.floor(opts.height ?? Math.round(width * 0.75)));
+  return { width, height };
+}
+
+/** View options for the hero shot (shared by serial and tile-worker paths). */
+export function heroViewOptions(opts: HeroOptions = {}): ViewOptions {
+  const dims = heroDimensions(opts);
+  return {
+    width: dims.width,
+    height: dims.height,
     azimuth: opts.azimuth ?? -35,
-    elevation: opts.elevation ?? 20,
+    elevation: opts.elevation ?? 19,
     fov: opts.fov ?? 30,
-    fill: opts.fill ?? 0.84,
+    fill: opts.fill ?? 0.85,
     ssaa: opts.ssaa ?? 2,
     ground: true,
     shadow: true,
     ssao: opts.ssao ?? true,
-  });
+    ...(opts.band ? { band: opts.band } : {}),
+  };
+}
+
+export function renderHero(asset: CompiledAsset, opts: HeroOptions = {}): RenderedImage {
+  return renderViewPrepared(prepareScene(asset), heroViewOptions(opts));
 }
 
 // ---------------------------------------------------------------------------
@@ -1013,22 +1265,61 @@ export interface SheetOptions {
   fov?: number;
   glbBytes?: number;
   ssao?: boolean;
+  /** Pre-rendered tiles (indexed like SHEET_VIEWS); skips rendering each view. */
+  tiles?: Array<RenderedImage | undefined>;
 }
 
-interface SheetView {
+export interface SheetView {
   label: string;
   azimuth: number;
   elevation: number;
 }
 
-const SHEET_VIEWS: SheetView[] = [
-  { label: "01  THREE-QUARTER", azimuth: -35, elevation: 20 },
-  { label: "02  FRONT", azimuth: 0, elevation: 8 },
-  { label: "03  RIGHT", azimuth: 90, elevation: 8 },
-  { label: "04  BACK", azimuth: 180, elevation: 8 },
-  { label: "05  LEFT", azimuth: 270, elevation: 8 },
+export const SHEET_VIEWS: SheetView[] = [
+  { label: "01  THREE-QUARTER", azimuth: -35, elevation: 19 },
+  { label: "02  FRONT", azimuth: 0, elevation: 10 },
+  { label: "03  RIGHT", azimuth: 90, elevation: 10 },
+  { label: "04  BACK", azimuth: 180, elevation: 10 },
+  { label: "05  LEFT", azimuth: 270, elevation: 10 },
   { label: "06  TOP", azimuth: 0, elevation: 78 },
 ];
+
+/** View options for one turnaround tile (shared by serial and worker paths). */
+export function sheetViewOptions(
+  index: number,
+  tileWidth: number,
+  tileHeight: number,
+  ssaa: number,
+  fov: number,
+  ssao: boolean,
+): ViewOptions {
+  const view = SHEET_VIEWS[index];
+  return {
+    width: tileWidth,
+    height: tileHeight,
+    azimuth: view.azimuth,
+    elevation: view.elevation,
+    fov,
+    fill: 0.86,
+    ssaa,
+    ground: true,
+    shadow: true,
+    ssao,
+  };
+}
+
+/** Render the tile for one turnaround view. */
+export function renderSheetViewTile(
+  prepared: PreparedScene,
+  index: number,
+  tileWidth: number,
+  tileHeight: number,
+  ssaa: number,
+  fov: number,
+  ssao: boolean,
+): RenderedImage {
+  return renderViewPrepared(prepared, sheetViewOptions(index, tileWidth, tileHeight, ssaa, fov, ssao));
+}
 
 function formatInt(n: number): string {
   return Math.round(n)
@@ -1072,7 +1363,8 @@ function blitTile(dst: Uint8Array, DW: number, DH: number, tile: RenderedImage, 
 }
 
 export function renderTurnaroundSheet(asset: CompiledAsset, opts: SheetOptions = {}): RenderedImage {
-  const prepared = prepareScene(asset);
+  const allTiled = Boolean(opts.tiles && SHEET_VIEWS.every((_, i) => opts.tiles![i]));
+  const prepared = allTiled ? null : prepareScene(asset);
   const tileW = Math.max(200, Math.floor(opts.tileWidth ?? 560));
   const tileH = Math.max(150, Math.floor(opts.tileHeight ?? 400));
   const ssaa = opts.ssaa ?? 2;
@@ -1084,7 +1376,7 @@ export function renderTurnaroundSheet(asset: CompiledAsset, opts: SheetOptions =
   const sheet = new Uint8Array(W * H * 4);
 
   // Sheet backdrop: subtle vertical gradient derived from asset backdrop.
-  const bg = prepared.background;
+  const bg = parseColor(asset.background, "background");
   const top: Rgb = [Math.min(255, Math.round(bg[0] * 255 * 0.82 + 4)), Math.min(255, Math.round(bg[1] * 255 * 0.82 + 6)), Math.min(255, Math.round(bg[2] * 255 * 0.82 + 9))];
   const bot: Rgb = [Math.round(bg[0] * 255 * 0.46 + 2), Math.round(bg[1] * 255 * 0.46 + 3), Math.round(bg[2] * 255 * 0.46 + 5)];
   for (let y = 0; y < H; y++) {
@@ -1101,80 +1393,77 @@ export function renderTurnaroundSheet(asset: CompiledAsset, opts: SheetOptions =
     }
   }
 
-  // Tiles.
+  // Tiles (may be pre-rendered in parallel workers).
   for (let i = 0; i < SHEET_VIEWS.length; i++) {
     const view = SHEET_VIEWS[i];
     const col = i % cols, row = Math.floor(i / cols);
     const x0 = margin + col * (tileW + gap);
     const y0 = headerH + row * (tileH + gap);
-    const tile = renderViewPrepared(prepared, {
-      width: tileW,
-      height: tileH,
-      azimuth: view.azimuth,
-      elevation: view.elevation,
-      fov,
-      fill: 0.84,
-      ssaa,
-      ground: true,
-      shadow: true,
-      ssao: opts.ssao ?? true,
-    });
+    const tile = opts.tiles?.[i] ?? renderSheetViewTile(prepared!, i, tileW, tileH, ssaa, fov, opts.ssao ?? true);
     blitTile(sheet, W, H, tile, x0, y0);
-    drawText(sheet, W, H, view.label, x0 + 14, y0 + tileH - 28, {
-      scale: 2,
-      color: [212, 224, 236],
-      shadow: [6, 10, 14],
+    drawText(sheet, W, H, view.label, x0 + 18, y0 + tileH - 32, {
+      scale: 1.65,
+      color: [224, 234, 244],
+      shadow: [5, 9, 13],
+      tracking: 0.08,
     });
   }
 
   // Header.
   const accent: [number, number, number] = [224, 169, 72];
-  fillRect(sheet, W, H, margin, 24, 6, 32, accent[0], accent[1], accent[2]);
+  fillRect(sheet, W, H, margin, 20, 4, 36, accent[0], accent[1], accent[2]);
   const stats = asset.stats;
   const line1 = `${formatInt(stats.triangles)} TRIS  ·  ${formatInt(stats.vertices)} VERTS  ·  ${stats.parts} PARTS`;
   const line2Parts = [`${stats.materials} MATERIALS`, `${stats.nodes} NODES`];
   if (opts.glbBytes !== undefined) line2Parts.unshift(`${(opts.glbBytes / 1024).toFixed(1)} KB GLB`);
   const line2 = line2Parts.join("  ·  ");
-  const statsW = Math.max(textWidth(line1, 2), textWidth(line2, 2));
+  const statsW = Math.max(textWidth(line1, 1.8), textWidth(line2, 1.5));
   const titleText = asset.title.toUpperCase();
-  const availTitle = W - margin * 2 - 18 - statsW - 24;
-  let titleScale = 3;
-  while (titleScale > 1 && textWidth(titleText, titleScale) > availTitle) titleScale--;
   const titleX = margin + 18;
-  drawText(sheet, W, H, titleText, titleX, 20, {
+  const availTitle = W - margin * 2 - 18 - statsW - 28;
+  let titleScale = 4.0;
+  while (titleScale > 1.6 && textWidth(titleText, titleScale, 0.015) > availTitle) titleScale -= 0.2;
+  drawText(sheet, W, H, titleText, titleX, 17, {
     scale: titleScale,
-    color: [236, 242, 248],
+    color: [240, 245, 250],
+    tracking: 0.015,
   });
   const subtitle = `TIDEFORGE 0.1.0  ·  GLTF 2.0 BINARY  ·  +Y UP  ·  ${asset.units.toUpperCase()}`;
-  const subtitleScale = textWidth(subtitle, 2) <= availTitle ? 2 : 1;
-  drawText(sheet, W, H, subtitle, titleX, subtitleScale === 2 ? (titleScale === 3 ? 51 : 44) : 54, {
+  const subtitleScale = textWidth(subtitle, 1.5, 0.08) <= availTitle ? 1.5 : 1.3;
+  drawText(sheet, W, H, subtitle, titleX, 49, {
     scale: subtitleScale,
-    color: [139, 160, 180],
+    color: [133, 152, 172],
+    tracking: 0.08,
   });
-  drawText(sheet, W, H, line1, W - margin, 24, {
-    scale: 2,
-    color: [226, 234, 242],
+  drawText(sheet, W, H, line1, W - margin, 21, {
+    scale: 1.8,
+    color: [228, 236, 244],
     align: "right",
+    tracking: 0.03,
   });
-  drawText(sheet, W, H, line2, W - margin, 50, {
-    scale: 2,
-    color: [167, 186, 204],
+  drawText(sheet, W, H, line2, W - margin, 45, {
+    scale: 1.5,
+    color: [150, 170, 189],
     align: "right",
+    tracking: 0.07,
   });
+  fillRect(sheet, W, H, margin, 74, W - margin * 2, 1, 255, 255, 255, 0.07);
 
   // Footer.
-  const footerY = H - 30;
+  const footerY = H - 29;
   const size = asset.bounds.size;
   const dims = `${size[0].toFixed(2)} × ${size[1].toFixed(2)} × ${size[2].toFixed(2)}`;
   const footerRight = `BOUNDS ${dims} ${asset.units === "meters" ? "M" : asset.units.toUpperCase()}`;
   drawText(sheet, W, H, "PROCEDURAL GLB  ·  SEED-FREE DETERMINISTIC BUILD", margin, footerY, {
-    scale: 2,
-    color: [118, 139, 158],
+    scale: 1.4,
+    color: [110, 130, 151],
+    tracking: 0.08,
   });
   drawText(sheet, W, H, footerRight, W - margin, footerY, {
-    scale: 2,
-    color: [118, 139, 158],
+    scale: 1.4,
+    color: [110, 130, 151],
     align: "right",
+    tracking: 0.06,
   });
   return { width: W, height: H, rgba: sheet };
 }
@@ -1188,17 +1477,48 @@ export interface DiagnosticSheetOptions {
   tileHeight?: number;
   ssaa?: number;
   glbBytes?: number;
+  /** Pre-rendered tiles (indexed like DIAG_VIEWS); skips rendering each view. */
+  tiles?: Array<RenderedImage | undefined>;
 }
 
-const DIAG_VIEWS: Array<{ label: string; mode: RenderMode }> = [
+export const DIAG_VIEWS: Array<{ label: string; mode: RenderMode }> = [
   { label: "01  WIREFRAME", mode: "wireframe" },
   { label: "02  NORMALS", mode: "normals" },
   { label: "03  ALBEDO", mode: "albedo" },
   { label: "04  UV CHECKER", mode: "uv" },
 ];
 
+/** View options for one diagnostic tile (shared by serial and worker paths). */
+export function diagViewOptions(index: number, tileWidth: number, tileHeight: number, ssaa: number): ViewOptions {
+  const view = DIAG_VIEWS[index];
+  return {
+    width: tileWidth,
+    height: tileHeight,
+    azimuth: -35,
+    elevation: 19,
+    fov: 28,
+    fill: 0.85,
+    ssaa,
+    ground: false,
+    shadow: false,
+    mode: view.mode,
+  };
+}
+
+/** Render one diagnostic tile. */
+export function renderDiagViewTile(
+  prepared: PreparedScene,
+  index: number,
+  tileWidth: number,
+  tileHeight: number,
+  ssaa: number,
+): RenderedImage {
+  return renderViewPrepared(prepared, diagViewOptions(index, tileWidth, tileHeight, ssaa));
+}
+
 export function renderDiagnosticSheet(asset: CompiledAsset, opts: DiagnosticSheetOptions = {}): RenderedImage {
-  const prepared = prepareScene(asset);
+  const allTiled = Boolean(opts.tiles && DIAG_VIEWS.every((_, i) => opts.tiles![i]));
+  const prepared = allTiled ? null : prepareScene(asset);
   const tileW = Math.max(200, Math.floor(opts.tileWidth ?? 560));
   const tileH = Math.max(150, Math.floor(opts.tileHeight ?? 400));
   const ssaa = opts.ssaa ?? 2;
@@ -1208,7 +1528,7 @@ export function renderDiagnosticSheet(asset: CompiledAsset, opts: DiagnosticShee
   const H = headerH + rows * tileH + (rows - 1) * gap + footerH;
   const sheet = new Uint8Array(W * H * 4);
 
-  const bg = prepared.background;
+  const bg = parseColor(asset.background, "background");
   const top: Rgb = [Math.min(255, Math.round(bg[0] * 255 * 0.82 + 4)), Math.min(255, Math.round(bg[1] * 255 * 0.82 + 6)), Math.min(255, Math.round(bg[2] * 255 * 0.82 + 9))];
   const bot: Rgb = [Math.round(bg[0] * 255 * 0.46 + 2), Math.round(bg[1] * 255 * 0.46 + 3), Math.round(bg[2] * 255 * 0.46 + 5)];
   for (let y = 0; y < H; y++) {
@@ -1230,46 +1550,58 @@ export function renderDiagnosticSheet(asset: CompiledAsset, opts: DiagnosticShee
     const col = i % cols, row = Math.floor(i / cols);
     const x0 = margin + col * (tileW + gap);
     const y0 = headerH + row * (tileH + gap);
-    const tile = renderViewPrepared(prepared, {
-      width: tileW,
-      height: tileH,
-      azimuth: -35,
-      elevation: 20,
-      fov: 28,
-      fill: 0.84,
-      ssaa,
-      ground: false,
-      shadow: false,
-      mode: view.mode,
-    });
+    const tile = opts.tiles?.[i] ?? renderDiagViewTile(prepared!, i, tileW, tileH, ssaa);
     blitTile(sheet, W, H, tile, x0, y0);
-    fillRect(sheet, W, H, x0 + 8, y0 + tileH - 34, textWidth(view.label, 2) + 16, 26, 8, 12, 16, 0.72);
-    drawText(sheet, W, H, view.label, x0 + 16, y0 + tileH - 28, {
-      scale: 2,
+    const chipX = x0 + 14, chipY = y0 + tileH - 40;
+    const labelW = textWidth(view.label, 1.6, 0.08);
+    fillRect(sheet, W, H, chipX, chipY, labelW + 24, 28, 7, 11, 16, 0.78);
+    fillRect(sheet, W, H, chipX, chipY, 3, 28, 224, 169, 72, 0.95);
+    drawText(sheet, W, H, view.label, chipX + 14, chipY + 10, {
+      scale: 1.6,
       color: [236, 242, 248],
+      tracking: 0.08,
     });
   }
 
   const accent: [number, number, number] = [224, 169, 72];
-  fillRect(sheet, W, H, margin, 22, 6, 30, accent[0], accent[1], accent[2]);
+  fillRect(sheet, W, H, margin, 18, 4, 35, accent[0], accent[1], accent[2]);
   const stats = asset.stats;
-  const title = `${asset.title.toUpperCase()}  ·  DIAGNOSTICS`;
-  let titleScale = 3;
+  const title = asset.title.toUpperCase();
+  const titleX = margin + 18;
   const line1 = `${formatInt(stats.triangles)} TRIS  ·  ${formatInt(stats.vertices)} VERTS  ·  ${stats.parts} PARTS`;
-  const availTitle = W - margin * 2 - 18 - Math.max(textWidth(line1, 2), textWidth("DIAGNOSTIC VIEWS", 2)) - 24;
-  while (titleScale > 1 && textWidth(title, titleScale) > availTitle) titleScale--;
-  drawText(sheet, W, H, title, margin + 18, 18, { scale: titleScale, color: [236, 242, 248] });
-  const subParts = ["TIDEFORGE 0.1.0", "DIAGNOSTIC VIEWS"];
-  if (opts.glbBytes !== undefined) subParts.push(`${(opts.glbBytes / 1024).toFixed(1)} KB GLB`);
-  drawText(sheet, W, H, subParts.join("  ·  "), margin + 18, titleScale === 3 ? 48 : 42, {
-    scale: 2,
-    color: [139, 160, 180],
+  const line2 = "DIAGNOSTICS  ·  AGENT SANITY VIEWS";
+  const availTitle = W - margin * 2 - 18 - Math.max(textWidth(line1, 1.8), textWidth(line2, 1.5)) - 28;
+  let titleScale = 3.8;
+  while (titleScale > 1.6 && textWidth(title, titleScale, 0.015) > availTitle) titleScale -= 0.2;
+  drawText(sheet, W, H, title, titleX, 16, {
+    scale: titleScale,
+    color: [240, 245, 250],
+    tracking: 0.015,
   });
-  drawText(sheet, W, H, line1, W - margin, 24, { scale: 2, color: [226, 234, 242], align: "right" });
-  drawText(sheet, W, H, "SANITY CHECKS FOR AGENTS", W - margin, 50, { scale: 2, color: [167, 186, 204], align: "right" });
-  drawText(sheet, W, H, "WIREFRAME  ·  NORMALS  ·  ALBEDO  ·  PROCEDURAL UV CHECKER", margin, H - 28, {
-    scale: 2,
-    color: [118, 139, 158],
+  drawText(sheet, W, H, "TIDEFORGE 0.1.0  ·  DIAGNOSTIC VIEWS", titleX, 46, {
+    scale: 1.5,
+    color: [133, 152, 172],
+    tracking: 0.08,
+  });
+  drawText(sheet, W, H, line1, W - margin, 19, {
+    scale: 1.8,
+    color: [228, 236, 244],
+    align: "right",
+    tracking: 0.03,
+  });
+  drawText(sheet, W, H, line2, W - margin, 43, {
+    scale: 1.5,
+    color: [150, 170, 189],
+    align: "right",
+    tracking: 0.07,
+  });
+  fillRect(sheet, W, H, margin, 68, W - margin * 2, 1, 255, 255, 255, 0.07);
+  const footerY = H - 28;
+  const glbNote = opts.glbBytes !== undefined ? `  ·  ${(opts.glbBytes / 1024).toFixed(1)} KB GLB` : "";
+  drawText(sheet, W, H, `WIREFRAME  ·  NORMALS (RGB = XYZ)  ·  ALBEDO  ·  UV CHECKER${glbNote}`, margin, footerY, {
+    scale: 1.4,
+    color: [110, 130, 151],
+    tracking: 0.07,
   });
   return { width: W, height: H, rgba: sheet };
 }
@@ -1328,71 +1660,109 @@ export function renderAscii(asset: CompiledAsset, opts: AsciiOptions = {}): stri
 }
 
 // ---------------------------------------------------------------------------
-// Bitmap font (5x7) for preview sheets
+// Antialiased typography from the embedded Lato glyph atlas
 // ---------------------------------------------------------------------------
 
-// Tiny 5x7 bitmap font for preview sheets (uppercase + digits + punctuation).
+let FONT_ATLAS: Uint8Array | null = null;
 
-const GLYPHS: Record<string, string[]> = {
-  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
-  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
-  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
-  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-  G: ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
-  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
-  I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
-  J: ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
-  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
-  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
-  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-  Q: ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
-  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
-  W: ["10001", "10001", "10001", "10101", "10101", "10101", "01010"],
-  X: ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
-  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-  Z: ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
-  "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
-  "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-  "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
-  "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
-  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-  "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
-  "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
-  "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
-  ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
-  ",": ["00000", "00000", "00000", "00000", "01100", "01100", "01000"],
-  ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
-  "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
-  "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
-  "/": ["00001", "00001", "00010", "00100", "01000", "10000", "10000"],
-  "(": ["00010", "00100", "01000", "01000", "01000", "00100", "00010"],
-  ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"],
-  "·": ["00000", "00000", "00000", "01100", "01100", "00000", "00000"],
-  "%": ["11001", "11001", "00010", "00100", "01000", "10011", "10011"],
-  "=": ["00000", "00000", "11111", "00000", "11111", "00000", "00000"],
-  "_": ["00000", "00000", "00000", "00000", "00000", "00000", "11111"],
-  "#": ["01010", "01010", "11111", "01010", "11111", "01010", "01010"],
-  "×": ["00000", "10001", "01010", "00100", "01010", "10001", "00000"],
-  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
-};
+function getFontAtlas(): Uint8Array {
+  if (FONT_ATLAS === null) {
+    const bin = atob(FONT_ALPHA_B64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    FONT_ATLAS = out;
+  }
+  return FONT_ATLAS;
+}
 
-const GLYPH_WIDTH = 5;
-const GLYPH_HEIGHT = 7;
+const SPACE_GLYPH: FontGlyph = FONT_GLYPHS[" "];
 
-export function textWidth(text: string, scale: number): number {
+function glyphFor(ch: string): FontGlyph {
+  return FONT_GLYPHS[ch] ?? FONT_GLYPHS["?"] ?? SPACE_GLYPH;
+}
+
+/** Map the public text scale to font pixel size (scale 1 ≈ 8px, 2 ≈ 16px). */
+function fontPx(scale: number): number {
+  return Math.max(6, Math.round(scale * 8));
+}
+
+interface ScaledGlyph {
+  adv: number;
+  xoff: number;
+  ytop: number;
+  w: number;
+  h: number;
+  alpha: Uint8Array;
+}
+
+const scaledGlyphCache = new Map<string, ScaledGlyph | null>();
+const EMPTY_ALPHA = new Uint8Array(0);
+
+/** Downsample one glyph from the 64px atlas to the target pixel size (cached). */
+function getScaledGlyph(ch: string, px: number): ScaledGlyph | null {
+  const key = ch + "|" + px;
+  const hit = scaledGlyphCache.get(key);
+  if (hit !== undefined) return hit;
+  const atlas = getFontAtlas();
+  const g = glyphFor(ch);
+  const [adv, xoff, ytop, w, h, ax, ay] = g;
+  const sc = px / FONT_SIZE;
+  const outAdv = adv * sc;
+  if (w === 0 || h === 0) {
+    const empty = { adv: outAdv, xoff: 0, ytop: 0, w: 0, h: 0, alpha: EMPTY_ALPHA };
+    scaledGlyphCache.set(key, empty);
+    return empty;
+  }
+  const tw = Math.max(1, Math.round(w * sc));
+  const th = Math.max(1, Math.round(h * sc));
+  const alpha = new Uint8Array(tw * th);
+  const invW = w / tw;
+  const invH = h / th;
+  for (let dy = 0; dy < th; dy++) {
+    const sy = (dy + 0.5) * invH - 0.5;
+    const y0 = sy < 0 ? 0 : sy >= h - 1 ? h - 1 : sy | 0;
+    const y1 = y0 + 1 < h ? y0 + 1 : h - 1;
+    const fy = sy < 0 ? 0 : sy > y0 + 1 ? 1 : sy - y0;
+    const row0 = (ay + y0) * FONT_ATLAS_WIDTH + ax;
+    const row1 = (ay + y1) * FONT_ATLAS_WIDTH + ax;
+    for (let dx = 0; dx < tw; dx++) {
+      const sx = (dx + 0.5) * invW - 0.5;
+      const x0 = sx < 0 ? 0 : sx >= w - 1 ? w - 1 : sx | 0;
+      const x1 = x0 + 1 < w ? x0 + 1 : w - 1;
+      const fx = sx < 0 ? 0 : sx > x0 + 1 ? 1 : sx - x0;
+      const a00 = atlas[row0 + x0];
+      const a10 = atlas[row0 + x1];
+      const a01 = atlas[row1 + x0];
+      const a11 = atlas[row1 + x1];
+      const top = a00 + (a10 - a00) * fx;
+      const bot = a01 + (a11 - a01) * fx;
+      alpha[dy * tw + dx] = top + (bot - top) * fy;
+    }
+  }
+  const out: ScaledGlyph = {
+    adv: outAdv,
+    xoff: Math.round(xoff * sc),
+    ytop: Math.round(ytop * sc),
+    w: tw,
+    h: th,
+    alpha,
+  };
+  scaledGlyphCache.set(key, out);
+  return out;
+}
+
+export function textWidth(text: string, scale: number, tracking = 0): number {
   if (text.length === 0) return 0;
-  return text.length * (GLYPH_WIDTH + 1) * scale - scale;
+  const px = fontPx(scale);
+  const sc = px / FONT_SIZE;
+  let w = 0;
+  let count = 0;
+  for (const ch of text) {
+    w += glyphFor(ch)[0] * sc;
+    count++;
+  }
+  w += tracking * px * Math.max(0, count - 1);
+  return Math.round(w);
 }
 
 export interface TextDrawOptions {
@@ -1400,9 +1770,11 @@ export interface TextDrawOptions {
   color: [number, number, number];
   align?: "left" | "right";
   shadow?: [number, number, number] | null;
+  /** Extra letter spacing as a fraction of the font size (e.g. 0.08). */
+  tracking?: number;
 }
 
-/** Draw uppercase text into an RGBA buffer. Returns the x advance in pixels. */
+/** Draw antialiased text into an RGBA buffer. Returns the x advance in pixels. */
 export function drawText(
   rgba: Uint8Array,
   width: number,
@@ -1412,48 +1784,57 @@ export function drawText(
   y: number,
   opts: TextDrawOptions,
 ): number {
-  const scale = Math.max(1, Math.floor(opts.scale ?? 1));
-  const upper = text.toUpperCase();
-  const totalW = textWidth(upper, scale);
-  let startX = Math.round(x);
-  if (opts.align === "right") startX -= totalW;
-  const drawAt = (ox: number, oy: number, color: [number, number, number]): void => {
-    for (let ci = 0; ci < upper.length; ci++) {
-      const glyph = GLYPHS[upper[ci]] ?? GLYPHS[" "];
-      const gx = startX + ox + ci * (GLYPH_WIDTH + 1) * scale;
-      for (let row = 0; row < GLYPH_HEIGHT; row++) {
-        const bits = glyph[row];
-        for (let col = 0; col < GLYPH_WIDTH; col++) {
-          if (bits[col] !== "1") continue;
-          const px0 = gx + col * scale;
-          const py0 = Math.round(y) + oy + row * scale;
-          for (let sy = 0; sy < scale; sy++) {
-            const py = py0 + sy;
-            if (py < 0 || py >= height) continue;
-            for (let sx = 0; sx < scale; sx++) {
-              const px = px0 + sx;
-              if (px < 0 || px >= width) continue;
-              const idx = (py * width + px) * 4;
-              rgba[idx] = color[0];
-              rgba[idx + 1] = color[1];
-              rgba[idx + 2] = color[2];
-              rgba[idx + 3] = 255;
-            }
+  if (text.length === 0) return 0;
+  const px = fontPx(opts.scale ?? 1);
+  const sc = px / FONT_SIZE;
+  const tracking = (opts.tracking ?? 0) * px;
+  let total = 0;
+  let glyphCount = 0;
+  for (const ch of text) {
+    total += glyphFor(ch)[0] * sc;
+    glyphCount++;
+  }
+  total += tracking * Math.max(0, glyphCount - 1);
+  const startX = opts.align === "right" ? x - total : x;
+  const capH = Math.round(FONT_CAP_HEIGHT * sc);
+  const baseline = Math.round(y) + capH;
+
+  const drawPass = (ox: number, oy: number, color: [number, number, number], alphaMul: number): void => {
+    let cursor = startX;
+    for (const ch of text) {
+      const g = getScaledGlyph(ch, px);
+      if (g !== null && g.w > 0) {
+        const gx = Math.round(cursor) + g.xoff + ox;
+        const gy = baseline + g.ytop + oy;
+        for (let dy = 0; dy < g.h; dy++) {
+          const py = gy + dy;
+          if (py < 0 || py >= height) continue;
+          const rowOff = dy * g.w;
+          for (let dx = 0; dx < g.w; dx++) {
+            const a = (g.alpha[rowOff + dx] / 255) * alphaMul;
+            if (a <= 0.004) continue;
+            const pxx = gx + dx;
+            if (pxx < 0 || pxx >= width) continue;
+            const o = (py * width + pxx) * 4;
+            const inv = 1 - a;
+            rgba[o] = Math.round(rgba[o] * inv + color[0] * a);
+            rgba[o + 1] = Math.round(rgba[o + 1] * inv + color[1] * a);
+            rgba[o + 2] = Math.round(rgba[o + 2] * inv + color[2] * a);
+            rgba[o + 3] = 255;
           }
         }
       }
+      cursor += (g !== null ? g.adv : 0) + tracking;
     }
   };
-  if (opts.shadow) drawAt(1, 1, opts.shadow);
-  drawAt(0, 0, opts.color);
-  return totalW;
+  if (opts.shadow) drawPass(1, 1, opts.shadow, 0.55);
+  drawPass(0, 0, opts.color, 1);
+  return Math.round(total);
 }
 
 // ---------------------------------------------------------------------------
-// PNG encoder (RGBA8, Paeth-filtered, zlib)
+// PNG encoder (RGBA8, unfiltered scanlines, zlib via node:zlib)
 // ---------------------------------------------------------------------------
-
-// Zero-dependency PNG encoder (RGBA8, Paeth-filtered, zlib via node:zlib).
 
 
 const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -1485,7 +1866,7 @@ function makeChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 /** Encode RGBA8 pixels (width * height * 4) as a PNG file. */
-export function encodePng(width: number, height: number, rgba: Uint8Array, level = 4): Uint8Array {
+export function encodePng(width: number, height: number, rgba: Uint8Array, level = 3): Uint8Array {
   if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
     throw new Error("encodePng: width and height must be positive integers");
   }
@@ -1493,30 +1874,14 @@ export function encodePng(width: number, height: number, rgba: Uint8Array, level
     throw new Error(`encodePng: expected ${width * height * 4} RGBA bytes, got ${rgba.length}`);
   }
   const stride = width * 4;
+  // Filter type 0 (None): for smooth shaded renders zlib compresses raw rows
+  // smaller and ~3x faster than per-byte Paeth prediction, and rows copy via set().
   const raw = new Uint8Array((stride + 1) * height);
   for (let y = 0; y < height; y++) {
     const src = y * stride;
-    const prev = src - stride;
     const dst = y * (stride + 1);
-    raw[dst] = 4; // Paeth filter
-    if (y === 0) {
-      for (let i = 0; i < stride; i++) {
-        const a = i >= 4 ? rgba[src + i - 4] : 0;
-        raw[dst + 1 + i] = (rgba[src + i] - a) & 0xff;
-      }
-    } else {
-      for (let i = 0; i < stride; i++) {
-        const a = i >= 4 ? rgba[src + i - 4] : 0;
-        const b = rgba[prev + i];
-        const c = i >= 4 ? rgba[prev + i - 4] : 0;
-        const p = a + b - c;
-        const pa = p > a ? p - a : a - p;
-        const pb = p > b ? p - b : b - p;
-        const pc = p > c ? p - c : c - p;
-        const pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-        raw[dst + 1 + i] = (rgba[src + i] - pred) & 0xff;
-      }
-    }
+    raw[dst] = 0;
+    raw.set(rgba.subarray(src, src + stride), dst + 1);
   }
   const idat = deflateSync(raw, { level });
   const ihdr = new Uint8Array(13);
