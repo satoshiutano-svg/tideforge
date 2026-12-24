@@ -204,6 +204,14 @@ test("skill installer writes all 8 skills for claude, codex and opencode", () =>
   }
 });
 
+test("README prompt matches PROMPT.txt", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const match = /```text\n([\s\S]*?)\n```/.exec(readme);
+  assert.ok(match, "README must contain the fenced text prompt");
+  assert.equal(match[1] + "\n", fs.readFileSync(path.join(ROOT, "PROMPT.txt"), "utf8"));
+  assert.match(readme, /\[`PROMPT\.txt`\]\(PROMPT\.txt\)/);
+});
+
 test("fetch-refs helper: help works and bad args exit 2", () => {
   const script = path.join(ROOT, "scripts", "fetch-refs.mjs");
   const run = (args: string[]) => spawnSync(NODE, [script, ...args], { encoding: "utf8", timeout: 15_000 });

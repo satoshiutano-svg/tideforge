@@ -32,7 +32,7 @@ One self-contained recipe → game-ready **GLB** (plus glTF, OBJ, STL, PLY), CPU
 
 You describe the asset. Your AI agent does the rest, using Tideforge's 8 built-in skills.
 
-1. **Copy the prompt below.**
+1. **Copy the prompt below** — click the copy icon on the block, or open [`PROMPT.txt`](PROMPT.txt) and click **Copy raw file**.
 2. **Replace the last line** with what you want.
 3. **Paste it into your agent** (Claude Code, Codex, OpenCode, or any agent that can run commands).
 
