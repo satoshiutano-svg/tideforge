@@ -190,7 +190,8 @@ examples/garden_bench.ts   furniture with merged slats + iron frame
 examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass canopy, merged wheels
 docs/CLI.md        this file
 docs/API.md        recipe API reference
-docs/media/        README renders (turntable GIF, views, hero, turnaround, diagnostics, gallery)
+docs/GALLERY.md    full render gallery (linked from README)
+docs/media/        renders (turntable GIF, car, bench, views, hero, turnaround, diagnostics, lantern)
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
