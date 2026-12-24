@@ -9,7 +9,6 @@ import {
   addLesson, approveLesson, evaluateLessons, listLessons, rejectLesson, revertLessons, lessonsPrompt,
 } from "../src/learn.ts";
 import { SKILLS, SKILL_NAMES, SKILL_MD, installSkills, skillCatalog, skillInstallTargets } from "../src/mcp.ts";
-import { TEMPLATE_NAMES, renderTemplate, templateTitle } from "../src/templates.ts";
 import { checkRecipe } from "../src/build.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -101,7 +100,7 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
   }
 
   // Every command a skill tells the agent to run must be a real CLI subcommand.
-  const allowedCmds = new Set(["new", "quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn"]);
+  const allowedCmds = new Set(["quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn"]);
   const seenCmds = new Set<string>();
   for (const name of SKILL_NAMES) {
     for (const m of SKILLS[name].content.matchAll(/node src\/cli\.ts ([a-z][a-z-]*)/g)) {
@@ -115,8 +114,8 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
   const front = SKILLS.tideforge.content;
   assert.equal(SKILL_MD, front);
   for (const name of SKILL_NAMES) assert.ok(front.includes(name), `front door must mention ${name}`);
-  assert.match(front, /node src\/cli\.ts new/);
   assert.match(front, /node src\/cli\.ts quick/);
+  assert.match(front, /export default defineAsset\(/);
   assert.match(front, /node src\/cli\.ts mcp/);
   assert.match(front, /node src\/cli\.ts learn/);
   assert.match(front, /Primitive chooser/);
@@ -151,16 +150,17 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
 test("skills: executable examples — complete recipe and palette blocks compiles cleanly", async () => {
   const dir = tempDir("skill-examples");
   try {
-    const recipeSkill = SKILLS["tideforge-recipe"].content;
-    const tsBlocks = [...recipeSkill.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
-    const fullRecipes = tsBlocks.filter((b) => b.includes("export default defineAsset("));
-    assert.ok(fullRecipes.length >= 1, "tideforge-recipe must include a complete runnable recipe");
-    for (const [i, block] of fullRecipes.entries()) {
-      const file = path.join(dir, `skill_recipe_${i}.ts`);
-      fs.writeFileSync(file, block);
-      const res = await checkRecipe(file);
-      assert.equal(res.summary.errors, 0, `skill recipe example ${i} has errors: ${JSON.stringify(res.gremlins)}`);
-      assert.equal(res.checksOk, true, `skill recipe example ${i} fails a check`);
+    for (const skillName of ["tideforge", "tideforge-recipe"]) {
+      const tsBlocks = [...SKILLS[skillName].content.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
+      const fullRecipes = tsBlocks.filter((b) => b.includes("export default defineAsset("));
+      assert.ok(fullRecipes.length >= 1, `${skillName} must include a complete runnable recipe`);
+      for (const [i, block] of fullRecipes.entries()) {
+        const file = path.join(dir, `${skillName}_recipe_${i}.ts`);
+        fs.writeFileSync(file, block);
+        const res = await checkRecipe(file);
+        assert.equal(res.summary.errors, 0, `${skillName} recipe example ${i} has errors: ${JSON.stringify(res.gremlins)}`);
+        assert.equal(res.checksOk, true, `${skillName} recipe example ${i} fails a check`);
+      }
     }
 
     const materialsSkill = SKILLS["tideforge-materials"].content;
@@ -241,67 +241,10 @@ test("CLI skill: list, print one, install via --home, unknown exits 2", () => {
   }
 });
 
-test("templates: all 5 pass check, embed reference block, views and the asset name", async () => {
-  const dir = tempDir("templates");
-  try {
-    for (const template of TEMPLATE_NAMES) {
-      const name = `test_${template}`;
-      const content = renderTemplate(template, name);
-      assert.ok(content.includes(`name: "${name}"`));
-      assert.ok(content.includes(`title: "${templateTitle(name)}"`));
-      assert.match(content, /\/\/ REFERENCE:/);
-      assert.match(content, /palette:\s*{/);
-      assert.match(content, /budget:\s*{/);
-      assert.match(content, /views:\s*{/);
-      const file = path.join(dir, `${name}.ts`);
-      fs.writeFileSync(file, content);
-      const res = await checkRecipe(file);
-      assert.equal(res.checksOk, true, `${template}: checks failed: ${res.checks.map((c) => `${c.id}:${c.detail}`).filter(Boolean).join(", ")}`);
-      assert.equal(res.summary.errors, 0, `${template}: ${res.gremlins.filter((g) => g.severity === "error").map((g) => g.code).join(", ")}`);
-      assert.ok(res.stats.triangles > 0 && res.stats.parts >= 3, `${template}: empty template`);
-    }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("CLI new: writes starter, defaults to prop + recipes/, refuses overwrite, validates args", () => {
-  const cwd = tempDir("new-cwd");
-  const out = tempDir("new-out");
-  try {
-    // Default template + directory relative to cwd.
-    const d = runCli(["new", "my_crate"], { cwd });
-    assert.equal(d.status, 0, d.stderr);
-    assert.equal(
-      d.stdout.trim(),
-      "ok created recipes/my_crate.ts (prop template) → next: node src/cli.ts quick recipes/my_crate.ts",
-    );
-    const file = path.join(cwd, "recipes", "my_crate.ts");
-    assert.equal(fs.readFileSync(file, "utf8"), renderTemplate("prop", "my_crate"));
-
-    const j = runCli(["new", "chair_01", "--template", "furniture", "--out", out, "--json"], { cwd });
-    assert.equal(j.status, 0, j.stderr);
-    const payload = JSON.parse(j.stdout.trim());
-    assert.equal(payload.ok, true);
-    assert.equal(payload.template, "furniture");
-    assert.ok(fs.existsSync(path.join(out, "chair_01.ts")));
-
-    const exists = runCli(["new", "chair_01", "--template", "furniture", "--out", out], { cwd });
-    assert.equal(exists.status, 1);
-    assert.match(exists.stderr, /already exists/);
-
-    const badTemplate = runCli(["new", "x1", "--template", "spaceship", "--out", out], { cwd });
-    assert.equal(badTemplate.status, 2);
-    assert.match(badTemplate.stderr, /unknown template "spaceship".*prop, furniture, vehicle, building, character/);
-    const badName = runCli(["new", "../evil", "--out", out], { cwd });
-    assert.equal(badName.status, 2);
-    assert.match(badName.stderr, /invalid asset name/);
-    const noName = runCli(["new"], { cwd });
-    assert.equal(noName.status, 2);
-  } finally {
-    fs.rmSync(cwd, { recursive: true, force: true });
-    fs.rmSync(out, { recursive: true, force: true });
-  }
+test("CLI new is removed: unknown command exits 2", () => {
+  const res = runCli(["new", "x1"]);
+  assert.equal(res.status, 2);
+  assert.match(res.stderr, /unknown command "new"/);
 });
 
 test("CLI quick: check + GLB + fast 1K views + inspect, json/quiet, failure and usage exits", () => {

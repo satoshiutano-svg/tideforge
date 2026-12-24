@@ -79,7 +79,7 @@ Helpers: `mergeGeometries`, `transformGeometry`, `flatFaces`, `flatGeometry`, `s
 
 ## Budgets
 
-Code default: 40,000 tris / 2,000,000 GLB bytes / 400 parts. Set an explicit tighter `budget` in every recipe (the 5 templates use 6–12k tris / 250–400 KB) and add `maxDimension` to cap size.
+Code default: 40,000 tris / 2,000,000 GLB bytes / 400 parts. Set an explicit tighter `budget` in every recipe (typical recipes use 6–12k tris / 250–400 KB) and add `maxDimension` to cap size.
 
 ## Full reference
 

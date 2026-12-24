@@ -89,7 +89,7 @@ transformGeometry(g,{pos?,rot?,scale?,quat?}) · mergeGeometries(gs) · flatFace
 MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"checker"}
 Budget: {triangles?,bytes?,parts?,maxDimension?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
 Transform: {pos?:[x,y,z],rot?:[x,y,z] radians,scale?:number|[x,y,z],quat?:[x,y,z,w]}
-Starter: "tideforge new <name> --template prop|furniture|vehicle|building|character" · fast loop: "tideforge quick recipe.ts"
+Recipe: write recipes/<name>.ts from the minimal recipe in "tideforge skill tideforge-recipe" · fast loop: "tideforge quick recipe.ts"
 Skills (8): tideforge, tideforge-reference, tideforge-recipe, tideforge-materials, tideforge-look, tideforge-debug, tideforge-workflow, tideforge-mcp — MCP tideforge_skill {name} or CLI "tideforge skill <name>".`;
 
 const TOOLS = [

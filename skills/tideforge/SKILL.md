@@ -13,19 +13,25 @@ World rules: **Y-up, metres, front +Z, feet on y = 0**.
 
 ## 5-step fast path
 
-1. **Create the recipe from a template** (never start from a blank file):
+1. **Write `recipes/<name>.ts`** using this skeleton, then replace the sample part and palette with your object's parts (breakdowns in `tideforge-recipe`, palettes in `tideforge-materials`):
 
-   | You want | Template |
-   | --- | --- |
-   | prop, tool, crate, lamp, weapon | `prop` |
-   | table, bench, chair, shelf | `furniture` |
-   | car, cart, boat, vehicle | `vehicle` |
-   | hut, house, shed, tower | `building` |
-   | humanoid, character blockout | `character` |
+```ts
+import { defineAsset, group, part, box } from "tideforge";
 
-   `node src/cli.ts new my_asset --template prop` → writes `recipes/my_asset.ts`.
+export default defineAsset({
+  name: "my_asset",
+  title: "My Asset",
+  units: "meters",
+  background: "#12151a",
+  palette: { oak: { color: "#8a5a32", roughness: 0.8, texture: "wood" } },
+  budget: { triangles: 8000, bytes: 300_000, parts: 60 },
+  build: () => [
+    group("root", [part("base", box({ size: [1, 0.2, 1], bevel: 0.02 }), "oak", { pos: [0, 0.1, 0] })]),
+  ],
+});
+```
 
-2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images. If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the template: sizes, parts, palette.
+2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images. If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the recipe: sizes, parts, palette.
 
 3. **Build + check:**
    `node src/cli.ts quick recipes/my_asset.ts`

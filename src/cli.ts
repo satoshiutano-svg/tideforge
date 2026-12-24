@@ -25,7 +25,6 @@ import {
   loadSnapshot,
 } from "./diagnose.ts";
 import { SKILLS, SKILL_NAMES, installSkills, runMcpServer, skillCatalog, skillInstallTargets } from "./mcp.ts";
-import { TEMPLATE_NAMES, isTemplateName, renderTemplate } from "./templates.ts";
 import {
   addLesson,
   approveLesson,
@@ -40,7 +39,6 @@ import {
 const HELP = `tideforge — fast procedural 3D asset builder
 
 USAGE
-  tideforge new <name> [--template T] [--out DIR]  Starter recipe (prop|furniture|vehicle|building|character)
   tideforge quick <recipe.ts> [options]       Check + GLB + fast 1K views.png + inspect
   tideforge build <recipe.ts...> [options]    Build asset(s)
   tideforge view <recipe.ts> [options]        Render one angle or a recipe camera preset (PNG)
@@ -53,9 +51,8 @@ USAGE
                                                Gated lessons: add -> eval -> user approve -> prompt
   tideforge --help | --version
 
-NEW / QUICK OPTIONS
-  --template T           new: prop, furniture, vehicle, building, character (default prop)
-  --out DIR              new: target dir (default recipes); quick/build/view: output dir
+QUICK OPTIONS
+  --out DIR              Output dir (default out/<name>)
   --against PATH         Compare with previous build dir or manifest.json (exit 1 on regression)
   --json                 Print one compact JSON object
   -q, --quiet            Print nothing (exit code only)
@@ -147,7 +144,7 @@ interface Parsed {
 
 function parseArgv(argv: string[]): Parsed {
   const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install"]);
-  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "template"]);
+  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -550,36 +547,6 @@ async function cmdSkill(parsed: Parsed): Promise<number> {
   return 0;
 }
 
-async function cmdNew(parsed: Parsed): Promise<number> {
-  const { args, flags } = parsed;
-  if (args.length !== 1) throw new UsageError("new needs exactly one asset name");
-  const name = args[0];
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
-    throw new UsageError(`invalid asset name "${name}" (letters, digits, _ or -, starting with a letter or digit)`);
-  }
-  const templateRaw = typeof flags.template === "string" ? flags.template.trim().toLowerCase() : "prop";
-  if (!isTemplateName(templateRaw)) {
-    throw new UsageError(`unknown template "${templateRaw}" (allowed: ${TEMPLATE_NAMES.join(", ")})`);
-  }
-  const outDir = typeof flags.out === "string" ? flags.out : "recipes";
-  const file = path.join(outDir, `${name}.ts`);
-  if (fs.existsSync(file)) {
-    console.error(`err ${disp(file)}: file already exists (choose another name or edit it)`);
-    return 1;
-  }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, renderTemplate(templateRaw, name));
-  const next = `${CLI_PREFIX} quick ${disp(file)}`;
-  if (flags.json) {
-    console.log(JSON.stringify({ ok: true, name, template: templateRaw, file: disp(file), next }));
-    return 0;
-  }
-  if (!flags.quiet) {
-    console.log(`ok created ${disp(file)} (${templateRaw} template) → next: ${next}`);
-  }
-  return 0;
-}
-
 function mergeGremlins(primary: Gremlin[], extra: Gremlin[]): Gremlin[] {
   const seen = new Set(primary.map((g) => `${g.code}|${g.id}|${g.detail}`));
   const out = [...primary];
@@ -802,8 +769,6 @@ async function main(): Promise<number> {
         return await cmdMcp();
       case "skill":
         return await cmdSkill(parsed);
-      case "new":
-        return await cmdNew(parsed);
       case "quick":
         return await cmdQuick(parsed);
       case "learn":

@@ -480,21 +480,18 @@ check("view examples/lantern.ts --size 256 --fast: pixel-identical", () => {
   return samePixels(onlyFile(nodeOut, ".png"), onlyFile(tinyOut, ".png")) + ` (${t.ms.toFixed(0)} ms)`;
 });
 
-// 8) new templates
-check("new --template (5 templates) identical + tiny checks them", () => {
-  const genNode = path.join(work, "gen-node");
-  const genTiny = path.join(work, "gen-tiny");
-  const templates = ["prop", "furniture", "vehicle", "building", "character"];
-  for (const tpl of templates) {
-    const n = runNode(["new", `tpl_${tpl}`, "--template", tpl, "--out", genNode]);
-    expect(n.status === 0, `node new ${tpl} failed: ${n.stderr}`);
-    const t = runTiny(["new", `tpl_${tpl}`, "--template", tpl, "--out", genTiny]);
-    expect(t.status === 0, `tiny new ${tpl} failed: ${t.stderr}`);
-    sameFile(path.join(genNode, `tpl_${tpl}.ts`), path.join(genTiny, `tpl_${tpl}.ts`));
-    const c = runTiny(["check", path.join(genTiny, `tpl_${tpl}.ts`)]);
-    expect(c.status === 0, `tiny check tpl_${tpl}.ts failed: ${c.stdout}${c.stderr}`);
-  }
-  return `5 templates identical + check clean`;
+// 8) second example build (garden bench)
+check("build garden_bench: GLB + manifest byte-identical", () => {
+  const nodeOut = path.join(work, "bench-node");
+  const tinyOut = path.join(work, "bench-tiny");
+  const n = runNode(["build", "examples/garden_bench.ts", "--out", nodeOut]);
+  expect(n.status === 0, `node build failed: ${n.stderr}`);
+  const t = runTiny(["build", "examples/garden_bench.ts", "--out", tinyOut]);
+  expect(t.status === 0, `tiny build failed: ${t.stderr}`);
+  return [
+    sameFile(path.join(nodeOut, "garden_bench.glb"), path.join(tinyOut, "garden_bench.glb")),
+    sameFile(path.join(nodeOut, "manifest.json"), path.join(tinyOut, "manifest.json")),
+  ].join(", ");
 });
 
 // 9) skill output

@@ -46,7 +46,7 @@ Windows: point `command` at `tideforge.exe`.
 ## Call order (keep it small)
 
 1. `tideforge_skill { name: "tideforge" }` once — it is enough to finish an asset. Fetch one helper skill only if needed.
-2. Write the recipe file yourself (MCP has no write tool); for a starter run `node src/cli.ts new <name> --template <t>` in the terminal.
+2. Write the recipe file yourself (MCP has no write tool) using the minimal recipe in `tideforge-recipe`.
 3. `tideforge_build { recipe, preview: "views", fast: true }` → read only ok/stats/files/gremlins.
 4. Fix errors from `gremlins[].fix`; rebuild.
 5. Open the returned `views.png`; if needed call `tideforge_view` with `camera: "closeup"` or an azimuth/elevation.

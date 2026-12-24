@@ -5,7 +5,6 @@ Run from a clone with `node src/cli.ts <command>` (Node.js ≥ 22.18, zero depen
 ## Commands
 
 ```
-tideforge new <name> [--template T] [--out DIR]  Starter recipe (prop|furniture|vehicle|building|character)
 tideforge quick <recipe.ts> [options]        Check + GLB + fast 1K views.png + inspect, terse with next: hint
 tideforge build <recipe.ts...> [options]     Build asset(s). Default writes GLB + manifest.json only.
 tideforge view <recipe.ts> [options]         Render one angle or a recipe camera preset to PNG
@@ -17,10 +16,6 @@ tideforge skill [name] [--install [names...]]    List, print or install the 8 ag
 tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
 tideforge --help | --version
 ```
-
-### `new`
-
-`--template prop|furniture|vehicle|building|character` (default `prop`), `--out DIR` (default `recipes/`). The name must match `[a-zA-Z0-9][a-zA-Z0-9_-]*`; an existing file is never overwritten (exit 1); an unknown template exits 2. Output is one line: `ok created recipes/<name>.ts (<template> template) → next: tideforge quick recipes/<name>.ts`.
 
 ### `quick`
 
@@ -112,7 +107,7 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 | `tideforge-mcp` | MCP config snippets, 8-tool map, compact call order |
 
 Skills spell commands as `node src/cli.ts …` (source checkout); built-binary and npm users substitute `tideforge`.
-Typical agent loop: load `tideforge` alone → reference images (or `assumed: true`) → `new` from a template → edit → `quick` → open `views.png`, fix the biggest mismatch (≤3 passes) → report honestly.
+Typical agent loop: load `tideforge` alone → reference images (or `assumed: true`) → write `recipes/<name>.ts` from the skill skeleton → `quick` → open `views.png`, fix the biggest mismatch (≤3 passes) → report honestly.
 
 ### MCP server
 
@@ -132,7 +127,7 @@ args = ["mcp"]
 
 Tools: `tideforge_skill` (list the 8 skills or fetch one), `tideforge_build`, `tideforge_view`, `tideforge_check`, `tideforge_inspect`, `tideforge_compare`, `tideforge_api`, `tideforge_lessons`. Results are compact JSON (stats/files/gremlins/ASCII on request) so agents don't burn context on full manifests. Approval of lessons is intentionally **not** exposed over MCP — only a human runs `tideforge learn approve`.
 
-Token-saving loop: `tideforge new` → `tideforge quick recipe.ts` (3 lines + `next:` hint) → fix gremlins from their `fix:` hints → open the one `views.png` → `tideforge view` only for a close-up or another angle → `--against prevDir` before changing an approved asset.
+Token-saving loop: write the recipe from the skill skeleton → `tideforge quick recipe.ts` (3 lines + `next:` hint) → fix gremlins from their `fix:` hints → open the one `views.png` → `tideforge view` only for a close-up or another angle → `--against prevDir` before changing an approved asset.
 
 ### Gated lessons loop
 
@@ -150,7 +145,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 `npm run binary` (`node scripts/build-tiny.mjs`) bundles the CLI once with Bun, then embeds it in **QuickJS 2025-09-13** (vendored under `native/quickjs/`, MIT) together with a small portable C host (`native/host.c`, `native/prelude.js`). Output `dist/tideforge` is one **~3 MB** executable (static on Linux) that:
 
-- runs all commands (`new/quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
+- runs all commands (`quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
 - loads external TypeScript recipes with its own TS type stripper for the recipe subset (Node source uses `module.stripTypeScriptTypes`);
 - spawns parallel preview/tile workers by re-executing itself, and speaks MCP over stdio;
 - produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output on Linux/macOS (tight float tolerance on Windows) and pixel-identical previews to Node source (checked by `npm run parity`).
@@ -170,10 +165,9 @@ src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snaps
 src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
 src/build.ts       recipe loader, build pipeline, parallel preview workers, manifest/report, check, custom views
-src/cli.ts         terse CLI (new, quick, build, view, check, inspect, compare, mcp, skill, learn)
+src/cli.ts         terse CLI (quick, build, view, check, inspect, compare, mcp, skill, learn)
 src/mcp.ts         skill catalog/installer, stdio MCP server, API reference
 src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm run skills:sync)
-src/templates.ts   starter recipes for tideforge new (prop, furniture, vehicle, building, character)
 src/learn.ts       gated lesson store, eval suite, versioned approve/revert
 src/index.ts       public API surface (recipes import from "tideforge")
 native/quickjs/    vendored QuickJS 2025-09-13 (MIT) — JS engine for the tiny binary
@@ -196,7 +190,7 @@ docs/media/        renders (turntable GIF, car, bench, views, hero, sheet, diagn
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
-tests/agent.test.ts        skills/content contracts, templates/new, quick, MCP, CLI, learn gating
+tests/agent.test.ts        skills/content contracts, quick, MCP, CLI, learn gating
 ```
 
 ## Development

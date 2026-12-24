@@ -8,11 +8,10 @@ description: Tideforge command loop, edit-with-against regression check, token d
 ## New asset
 
 1. Reference: 3–6 images → view → `REFERENCE` block (or `assumed: true` when offline).
-2. `node src/cli.ts new <name> --template prop|furniture|vehicle|building|character` → `recipes/<name>.ts`.
-3. Edit with `tideforge-recipe` + `tideforge-materials`.
-4. `node src/cli.ts quick recipes/<name>.ts` → fix `err` lines → open `out/<name>/views.png` → fix the biggest mismatch (max 3 blockout passes + 1 detail pass).
-5. Unclear detail/angle only: `node src/cli.ts view recipes/<name>.ts --azimuth 90 --elevation 15 --size 512 --fast` or a `--camera closeup` preset.
-6. Run the finish checklist and report.
+2. Write `recipes/<name>.ts` from the minimal recipe in `tideforge-recipe` + palette from `tideforge-materials`.
+3. `node src/cli.ts quick recipes/<name>.ts` → fix `err` lines → open `out/<name>/views.png` → fix the biggest mismatch (max 3 blockout passes + 1 detail pass).
+4. Unclear detail/angle only: `node src/cli.ts view recipes/<name>.ts --azimuth 90 --elevation 15 --size 512 --fast` or a `--camera closeup` preset.
+5. Run the finish checklist and report.
 
 ## Changing an approved asset (never compare against the folder you just wrote)
 

@@ -6,7 +6,7 @@ description: Tideforge recipe builder manual: part breakdown menus with real siz
 # Recipe builder manual
 
 One file, one `export default defineAsset({...})`, only `import ... from "tideforge"`.
-Start from `node src/cli.ts new <name> --template prop|furniture|vehicle|building|character`.
+Copy the minimal complete recipe below into `recipes/<name>.ts`, then swap parts/palette for your object.
 Y-up, metres, front +Z, feet on `y = 0`. Reference block as a `// REFERENCE ...` comment on top.
 
 ## Part breakdown menu (copy the parts, change sizes and materials)
