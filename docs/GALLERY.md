@@ -14,7 +14,7 @@ More renders from Tideforge's own CPU renderer. Back to [README](../README.md).
 </p>
 <p align="center">
   <img src="media/turnaround.png" width="520" alt="Six-view turnaround sheet">
-  <br><sub><code>sheet.png</code> — labelled 6-view turnaround</sub>
+  <br><sub><code>turnaround.png</code> — labelled 6-view turnaround</sub>
 </p>
 <p align="center">
   <img src="media/diagnostics.png" width="520" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker">

@@ -67,7 +67,7 @@ jobs:
         run: node scripts/build-tiny.mjs
       - name: Parity suite (Node vs tiny)
         run: node scripts/parity-tiny.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tideforge-${{ matrix.name }}
           path: |
