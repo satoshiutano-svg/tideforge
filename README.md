@@ -13,9 +13,9 @@ One self-contained recipe → game-ready **GLB** (plus glTF, OBJ, STL, PLY), CPU
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 ![Single binary](https://img.shields.io/badge/single_binary-~3_MB-blueviolet.svg)
 
-<img src="docs/media/turntable.gif" width="520" alt="Turntable render of the 72-part sloop hull built from one TypeScript recipe">
+<img src="docs/media/hero.png" width="640" alt="Hero render of the 72-part sloop hull built from one TypeScript recipe">
 
-<sub>The 72-part sloop hull from `recipes/sloop_hull.ts`, rendered by Tideforge's own CPU renderer.</sub>
+<sub>The 72-part sloop hull from `recipes/sloop_hull.ts`, built and rendered by Tideforge's own CPU renderer.</sub>
 
 </div>
 
@@ -84,17 +84,19 @@ My asset: <describe what you want>
 ## Gallery
 
 <p align="center">
-  <img src="docs/media/views.png" width="620" alt="Default preview: 2048×2048 four-angle views sheet, four 1K renders in a 2×2 grid">
+  <img src="docs/media/turntable.gif" width="520" alt="360° turntable of the 72-part sloop hull">
+  <br><sub>360° turntable — fixed camera, 48 frames, 5.8 s per rotation, rendered by Tideforge's own CPU renderer.</sub>
+</p>
+<p align="center">
+  <img src="docs/media/views.png" width="600" alt="Default preview: 2048×2048 four-angle views sheet, four 1K renders in a 2×2 grid">
   <br><sub><code>views.png</code> — the default preview: four 1K orbit angles in one 2K sheet.</sub>
 </p>
-<p align="center">
-  <img src="docs/media/hero.png" width="32%" alt="Hero render, 1024×1024">
-  <img src="docs/media/turnaround.png" width="32%" alt="Six-view turnaround sheet">
-  <img src="docs/media/diagnostics.png" width="32%" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker">
-</p>
-<p align="center">
-  <sub><code>--preview all</code> adds hero, turnaround and diagnostics: wireframe / normals / albedo / UV checker.</sub>
-</p>
+
+| Six-view turnaround — `sheet.png` | Diagnostic sheet — `diagnostics.png` |
+| --- | --- |
+| <img src="docs/media/turnaround.png" width="380" alt="Six-view turnaround sheet"> | <img src="docs/media/diagnostics.png" width="380" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker"> |
+
+<sub><code>--preview all</code> adds the hero shot (top of this page), the labelled turnaround and the 2×2 diagnostic sheet (wireframe / normals / albedo / UV checker).</sub>
 
 | Garden bench — `examples/garden_bench.ts` | Storm lantern — `examples/lantern.ts` |
 | --- | --- |
