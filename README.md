@@ -2,18 +2,34 @@
 
 **Code in, 3D asset out.** A lightweight, zero-dependency TypeScript procedural 3D asset builder for agents and humans. Write one self-contained TS recipe, get a game-ready **GLB** (plus glTF, OBJ, STL, PLY on demand), software-rendered previews, gremlin diagnostics with fixes, and regression checks — no browser, no GPU, no Python, no `npm install`.
 
+[![CI](https://github.com/satoshiutano-svg/tideforge/actions/workflows/ci.yml/badge.svg)](https://github.com/satoshiutano-svg/tideforge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node >= 22.18](https://img.shields.io/badge/node-%3E%3D22.18-5fa04e.svg)](package.json)
+[![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
+
 ```
 recipe.ts  ->  asset.glb + manifest.json            (default, ~0.2s, one-line output)
            ->  + gltf/obj/stl/ply + hero.png + sheet.png + diagnostics.png
                + report.json + ASCII + compare diff (opt-in)
 ```
 
+<p align="center">
+  <img src="docs/media/turntable.gif" width="480" alt="Turntable render of the 72-part sloop hull built from one TypeScript recipe">
+</p>
+<p align="center">
+  <img src="docs/media/hero.png" width="32%" alt="Hero render, 1024×1024">
+  <img src="docs/media/turnaround.png" width="32%" alt="Six-view turnaround sheet">
+  <img src="docs/media/diagnostics.png" width="32%" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker">
+</p>
+
+<sub>Every image above comes from Tideforge's own CPU renderer: the 72-part sloop hull from `recipes/sloop_hull.ts`. `--preview all` writes the hero, turnaround and diagnostic sheets; the turntable loops `renderHero` over azimuth.</sub>
+
 ## Highlights
 
-- **Zero runtime dependencies.** Runs on Node.js >= 22.18 (native TypeScript type stripping) or as a **single 104 MB executable** with no Node needed.
+- **Zero runtime dependencies.** Runs on Node.js >= 22.18 (native TypeScript type stripping) or as a **single ~105 MB executable** with no Node needed.
 - **Fast, deterministic, seed-free.** Same recipe, same bytes in the same runtime; the sloop proof asset (72 parts, 6,354 tris) builds in ~0.2s.
 - **Five formats, one parser.** Export GLB, glTF (+.bin), OBJ (+.mtl), binary STL, binary/ASCII PLY. `inspect` reads all five back into a common scene for stats, bounds, and gremlin checks.
-- **Software previews that look good.** Z-buffered rasterizer with ACES tone mapping, supersampling, screen-space ambient occlusion, soft studio shadows, Fresnel/environment reflections for metals, procedural wood/metal/fabric/stone/checker textures, a 6-view turnaround sheet, and a 2×2 diagnostic sheet (wireframe / normals / albedo / UV checker). Plus compact ASCII for terminals.
+- **Software previews that look good.** Z-buffered rasterizer with ACES tone mapping, supersampling, screen-space ambient occlusion, soft studio shadows, Fresnel/environment reflections for metals, mipmapped procedural wood/metal/fabric/stone/checker textures, a labelled 6-view turnaround sheet with an embedded typeface, and a 2×2 diagnostic sheet (wireframe / normals / albedo / UV checker). Plus compact ASCII for terminals.
 - **Gremlins, not generic errors.** Stable codes (`TF001`–`TF045`) for non-finite values, bad normals, winding mismatches, degenerate triangles, budget overflow, tiny/huge/flat scales, missing UVs, alpha-material caveats, etc. — each with a `fix:` hint.
 - **General purpose.** Ships are one proof; `examples/` includes a garden bench and a storm lantern. Furniture, props, architecture, vehicles, kit-bash parts — if you can describe it procedurally, build it.
 - **Agent-native.** Terse default CLI output, compact `--json`, a stdio **MCP server**, a short installable **skill** for Claude Code / Codex / OpenCode, and a **gated lessons loop** (add candidate → eval → user approves → versioned, reversible).
@@ -22,7 +38,7 @@ recipe.ts  ->  asset.glb + manifest.json            (default, ~0.2s, one-line ou
 
 ## Quick start
 
-Source (Node 26 in this workspace; Node 22.18+ needs no flags on 24+):
+Source (Node >= 22.18; native TypeScript type stripping):
 
 ```bash
 node src/cli.ts check recipes/sloop_hull.ts
@@ -116,7 +132,7 @@ export default defineAsset({
 - `diagnostics.png` — 2×2 **wireframe / normals / albedo / UV checker** sheet for quick sanity checks (rendered at 1×; flat modes don't need supersampling).
 - `--ascii` — compact shaded ASCII preview (64 columns default, 48 with `--fast`).
 
-Previews are rendered in parallel worker processes when more than one is requested (`--preview all` costs about the slowest single image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Textures are sampled through cached 256² lookup tables, SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, and PNG zlib compression is tuned for speed (level 4, or level 1 with `--fast`).
+Previews are rendered in parallel worker processes when more than one is requested (`--preview all` costs about the slowest single image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Textures are sampled through cached procedural mip chains (256 → 32), SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
 
 `inspect` works on every supported format: GLB, glTF (+ external `.bin` or data URI), OBJ (+ `.mtl`), binary/ASCII STL, binary/ASCII PLY. It checks container structure, accessors, node graph, indices, normals, winding, degenerates, bounds and budgets, and reports materials, top parts, sha256 and optional ASCII.
 
@@ -161,7 +177,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 ## Single binary
 
-`node scripts/build-binary.mjs` (uses Bun 1.4 `build --compile`, output `dist/tideforge`, ~104 MB) produces one executable that:
+`node scripts/build-binary.mjs` (uses Bun 1.4 `build --compile`, output `dist/tideforge`, ~105 MB) produces one executable that:
 
 - runs all commands (`build/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
 - loads external TypeScript recipes via `Bun.Transpiler` (Node source uses `module.stripTypeScriptTypes`);
@@ -176,7 +192,8 @@ src/core.ts        math, color, textures, materials, scene DSL, compiler
 src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, flat/merge helpers
 src/formats.ts     GLB/glTF(+embedded PNG textures) writers, OBJ/MTL, STL, PLY, format readers
 src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snapshot compare
-src/render.ts      rasterizer, SSAO, preview modes, sheets, ASCII, bitmap font, PNG encoder
+src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, sheets, label text, PNG encoder
+src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
 src/build.ts       binary-ready recipe loader, build pipeline, manifest/report, check
 src/cli.ts         terse CLI
 src/mcp.ts         embedded skill text, installer, stdio MCP server
@@ -187,6 +204,8 @@ recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
 examples/lantern.ts        small prop with emissive glass + textures
 examples/garden_bench.ts   furniture with merged slats + iron frame
 skills/tideforge/SKILL.md  canonical compact agent skill (byte-identical to embedded text)
+docs/media/                README renders (turntable GIF, hero, turnaround, diagnostics, gallery)
+licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag
 tests/agent.test.ts        learn gating, skill install, MCP protocol, CLI end-to-end
@@ -195,7 +214,7 @@ tests/cpp/ + tests/integration/   C++ GltfLoader compatibility harness
 
 ## Verification
 
-Run with Node 26 (`/home/satoshi35/.local/share/toolchains/node/v26.13.0/bin/node` in this workspace):
+Requires Node >= 22.18 (CI runs 22.18, 24 and 26):
 
 ```bash
 node --test tests/*.test.ts
@@ -203,13 +222,16 @@ node --test tests/*.test.ts
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts inspect out/sloop_hull/sloop_hull.glb
-# ok sloop_hull.glb sloop_hull glb 308.2KB 6354t 6042v 72p 85n 12m bounds 6.4×13.7×16.87
 
 bash tests/integration/verify-in-isla-loader.sh
 # PASS (C++ GltfLoader reads 6042 vertices, 6354 triangles, 72 primitives, 85 nodes, 12 materials)
 ```
 
-Measured: default sloop build (GLB+manifest) ~0.15s / 0.21s with binary startup; full all-formats + hero/sheet/diag + report ~3.5s wall (parallel previews, binary or source); `--fast` full previews ~2.1s wall; single hero shot ~1.7s; binary build ~0.6s; binary size 104.3 MB.
+Measured on the single binary (clean `env -i`): default sloop build (GLB+manifest) ~0.19s; full all-formats + hero/sheet/diag + report ~2.4s wall (parallel previews); `--fast` full previews ~1.5s; single hero shot ~1.5s; binary build ~0.8s; binary size 104.5 MB. Example gallery below — rendered by the same preview pipeline:
+
+| Garden bench — `examples/garden_bench.ts` | Storm lantern — `examples/lantern.ts` |
+| --- | --- |
+| <img src="docs/media/bench.png" width="380" alt="Garden bench render"> | <img src="docs/media/lantern.png" width="380" alt="Storm lantern render"> |
 
 ## Honest limits
 
@@ -219,4 +241,6 @@ Measured: default sloop build (GLB+manifest) ~0.15s / 0.21s with binary startup;
 - Deterministic bytes are guaranteed within a runtime; Node and Bun zlib can compress embedded PNGs slightly differently, so cross-runtime GLB hashes may differ by a few hundred bytes while geometry/stats match.
 - Adaptive tessellation, skeletal animation, skinning, and Draco/KTX2 compression are out of scope.
 
-MIT. See `LAUNCH.md` for the launch kit.
+## License
+
+MIT © Ulfat Khan. Embedded preview font: Lato under the SIL Open Font License 1.1 (`licenses/Lato-OFL.txt`). See `LAUNCH.md` for the launch kit.

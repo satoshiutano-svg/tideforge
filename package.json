@@ -1,26 +1,59 @@
 {
   "name": "tideforge",
   "version": "0.1.0",
-  "private": true,
   "description": "Zero-dependency TypeScript procedural 3D asset builder: recipes to GLB/glTF/OBJ/STL/PLY, software previews, gremlin diagnostics, MCP server and a single binary.",
   "license": "MIT",
+  "author": "Ulfat Khan",
+  "homepage": "https://github.com/satoshiutano-svg/tideforge#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satoshiutano-svg/tideforge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/satoshiutano-svg/tideforge/issues"
+  },
+  "keywords": [
+    "3d",
+    "3d-modeling",
+    "procedural-generation",
+    "gltf",
+    "glb",
+    "software-renderer",
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "typescript",
+    "zero-dependency"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.18"
   },
   "exports": {
-    ".": "./src/index.ts",
-    "./cli": "./src/cli.ts"
+    ".": "./dist/npm/index.js",
+    "./cli": "./dist/npm/cli.js"
   },
   "bin": {
-    "tideforge": "./bin/tideforge.mjs"
+    "tideforge": "./dist/npm/cli.js"
   },
+  "files": [
+    "dist/npm",
+    "skills",
+    "licenses",
+    "recipes",
+    "examples",
+    "AGENTS.md",
+    "TEST_PROMPTS.md"
+  ],
   "scripts": {
     "build": "node src/cli.ts build",
     "check": "node src/cli.ts check",
     "test": "node --test tests/*.test.ts",
     "mcp": "node src/cli.ts mcp",
     "skill": "node src/cli.ts skill",
-    "binary": "node scripts/build-binary.mjs"
+    "binary": "node scripts/build-binary.mjs",
+    "build:npm": "node scripts/build-npm.mjs",
+    "prepack": "node scripts/build-npm.mjs",
+    "prepublishOnly": "node --test tests/*.test.ts"
   }
 }
