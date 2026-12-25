@@ -1,8 +1,31 @@
 # Tideforge gallery
 
-More renders from Tideforge's own CPU renderer. Back to [README](../README.md).
+Renders from Tideforge's own CPU renderer. Every asset below comes from one TypeScript recipe with textured PBR materials. Back to [README](../README.md).
+
+## Wedge supercar — `examples/lambo_gt.ts`
+
+<p align="center">
+  <img src="media/car.png" width="560" alt="Orange wedge supercar render with textured paint, wheels and glass canopy">
+  <br><sub><code>car.png</code> — 92-part vehicle with lofted body, glass canopy, merged wheels and textured PBR palette</sub>
+</p>
+
+## Garden bench — `examples/garden_bench.ts`
+
+<p align="center">
+  <img src="media/bench.png" width="480" alt="Teak and wrought-iron garden bench render">
+  <br><sub><code>bench.png</code> — teak slats with wood texture, wrought-iron frame and bolts</sub>
+</p>
+
+## Storm lantern — `examples/lantern.ts`
+
+<p align="center">
+  <img src="media/lantern.png" width="420" alt="Brass and oak storm lantern render">
+  <br><sub><code>lantern.png</code> — lit storm lantern with emissive glass, brass and oak textures</sub>
+</p>
 
 ## Sloop hull — `recipes/sloop_hull.ts`
+
+A larger reference asset showing a full multi-material build; other showcase recipes focus on props, furniture and vehicles.
 
 <p align="center">
   <img src="media/hero.png" width="520" alt="Hero render of the 72-part sloop hull">
@@ -20,10 +43,7 @@ More renders from Tideforge's own CPU renderer. Back to [README](../README.md).
   <img src="media/diagnostics.png" width="520" alt="Diagnostic sheet: wireframe, normals, albedo, UV checker">
   <br><sub><code>diagnostics.png</code> — wireframe / normals / albedo / UV checker</sub>
 </p>
-
-## Storm lantern — `examples/lantern.ts`
-
 <p align="center">
-  <img src="media/lantern.png" width="520" alt="Storm lantern render">
-  <br><sub><code>lantern.png</code></sub>
+  <img src="media/turntable.gif" width="420" alt="360° turntable of the 72-part sloop hull built from one TypeScript recipe">
+  <br><sub><code>turntable.gif</code> — 360° turntable</sub>
 </p>

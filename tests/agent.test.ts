@@ -473,7 +473,7 @@ test("MCP tideforge_skill lists 8 skills, returns one skill's markdown and rejec
 test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare", () => {
   const v = runCli(["--version"]);
   assert.equal(v.status, 0);
-  assert.match(v.stdout.trim(), /^tideforge 0\.1\.0$/);
+  assert.match(v.stdout.trim(), /^tideforge 0\.1\.1$/);
 
   const bad = runCli(["frobnicate"]);
   assert.equal(bad.status, 2);

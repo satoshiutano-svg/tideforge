@@ -2,10 +2,10 @@
 
 # Tideforge
 
-### Code in, 3D asset out.
+### Code in, realistic 3D asset out.
 
 A zero-dependency TypeScript procedural 3D asset builder for humans and AI agents.
-One self-contained recipe → game-ready **GLB** (plus glTF, OBJ, STL, PLY), CPU-rendered previews, actionable diagnostics and regression checks — no browser, no GPU, no Python, no `npm install`.
+One self-contained recipe → realistic, textured **GLB** (plus glTF, OBJ, STL, PLY) with PBR materials, CPU-rendered previews, actionable diagnostics and regression checks — no browser, no GPU, no Python, no `npm install`.
 
 <p align="center">
   <a href="https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64"><img src="https://img.shields.io/badge/Download-Linux_x64-2ea44f?style=for-the-badge" alt="Download Tideforge for Linux x64"></a>
@@ -21,17 +21,17 @@ One self-contained recipe → game-ready **GLB** (plus glTF, OBJ, STL, PLY), CPU
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 ![Single binary](https://img.shields.io/badge/single_binary-~3_MB-blueviolet.svg)
 
-<img src="docs/media/turntable.gif" width="420" alt="360° turntable of the 72-part sloop hull built from one TypeScript recipe">
+<img src="docs/media/car.png" width="620" alt="Orange wedge supercar render built from one TypeScript recipe with textured PBR materials">
 
-<sub>The 72-part sloop hull from `recipes/sloop_hull.ts`, built and rendered by Tideforge's own CPU renderer.</sub>
+<sub>Wedge supercar from `examples/lambo_gt.ts` — one TypeScript recipe, textured PBR materials, rendered by Tideforge's own CPU renderer.</sub>
 
 </div>
 
 <p align="center">
-  <img src="docs/media/bench.png" width="300" alt="Garden bench render from examples/garden_bench.ts">
+  <img src="docs/media/bench.png" width="300" alt="Teak and wrought-iron garden bench render">
   &nbsp;&nbsp;
-  <img src="docs/media/car.png" width="300" alt="Orange wedge supercar render from examples/lambo_gt.ts">
-  <br><sub>Garden bench <code>examples/garden_bench.ts</code> &nbsp;·&nbsp; Wedge supercar <code>examples/lambo_gt.ts</code></sub>
+  <img src="docs/media/lantern.png" width="300" alt="Brass and oak storm lantern render">
+  <br><sub>Garden bench <code>examples/garden_bench.ts</code> &nbsp;·&nbsp; Storm lantern <code>examples/lantern.ts</code></sub>
 </p>
 
 ---
@@ -45,13 +45,15 @@ You describe the asset. Your AI agent does the rest, using Tideforge's 8 built-i
 3. **Paste it into your agent** (Claude Code, Codex, OpenCode, or any agent that can run commands).
 
 ```text
-Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiutano-svg/tideforge and use it for my 3D asset.
+Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiutano-svg/tideforge and use it to build a realistic, production-quality 3D asset for me.
+
+Build a convincing, textured PBR model with realistic proportions, bevels, layered detail and textures on every major surface by default — not a flat-colored toy, bare blockout or generic ship.
 
 1. Detect my OS and CPU, then download the matching standalone Tideforge binary with curl from one of these direct links: https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64 (Linux x86_64), https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-arm64 (Linux arm64), https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-macos-universal (macOS Intel or Apple Silicon), https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-windows-x64.exe (Windows x64). Save it as `tideforge` (macOS/Linux) or `tideforge.exe` (Windows) in a workspace folder — no Node, Bun, npm or Python needed. On macOS/Linux run `chmod +x tideforge`, then run every command from that folder as `./tideforge`. On Windows run `.\tideforge.exe` instead.
    If no release download works, fall back to `git clone https://github.com/satoshiutano-svg/tideforge.git && cd tideforge` and use `node src/cli.ts` everywhere instead of `./tideforge` (needs Node >= 22.18; do not run npm install).
-2. Read the first skill with `./tideforge skill tideforge` — that one skill is enough to build a clean asset. Load other skills with `./tideforge skill <name>` only when needed.
-3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference images with `./tideforge refs "<my subject>"` (binary uses system curl; or use your own image tools), view them all, write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
-4. Write `recipes/<name>.ts` from the skeleton in the `tideforge` skill, then loop `./tideforge quick recipes/<name>.ts` until it exits 0. Open `out/<name>/views.png`, compare with the references, fix the biggest mismatch (max 3 passes).
+2. Read the first skill with `./tideforge skill tideforge` — that one skill is enough to build a realistic, finished asset. Load other skills with `./tideforge skill <name>` only when needed (materials and recipe skills have full textured palettes and a realism pass).
+3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference photos with `./tideforge refs "<my subject>"` (binary uses system curl; or use your own image tools), view them all, and note materials, textures, wear, seams and signature details. Write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
+4. Write `recipes/<name>.ts` using the realistic starter recipe in the `tideforge` skill: textured PBR materials (wood, metal, fabric, stone, brick, concrete, rust, leather, paint), bevels, secondary forms, fasteners, trim and wear. Then loop `./tideforge quick recipes/<name>.ts` until it exits 0. Open `out/<name>/views.png`, compare with the reference photos, and fix the biggest mismatch (max 3 blockout passes). Finish with one realism/detail pass so the result reads as a real object, not a toy; rerun `quick`.
 5. Show me `out/<name>/views.png`, report the final stats line, and honestly say what still differs from the references. Never commit `out/` or `dist/`.
 
 My asset: <describe your asset here>
@@ -59,9 +61,16 @@ My asset: <describe your asset here>
 
 Works for any user on any OS: the agent detects your system and grabs the right direct binary, or you can click a download button above. No runtime to install — the standalone binary needs nothing on your computer (system `curl` only for reference image downloads). Prefer source? Clone the repo and run `node src/cli.ts` with Node ≥ 22.18 — no `npm install` ever needed.
 
+## Realistic by default
+
+- **Textures on every major surface** — 10 tileable procedural textures: `wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, plus `checker` for UV checks. Flat color is reserved for glass, emissive, rubber and tiny parts.
+- **PBR values that read correctly** — real metals stay metallic (0.85–0.95), wood/stone/fabric/leather stay dielectric, roughness matches the material instead of everything looking like shiny plastic.
+- **Detail beyond blockout** — the built-in skills enforce bevels, secondary forms, seams, trim, fasteners, wear and one realism/detail pass before an asset is called finished.
+- **Reference-driven** — agents fetch real photos, then match silhouette, proportions, materials, palette and signature details back to `views.png`.
+
 ## What you get
 
-- **A game-ready model** — `.glb` by default, plus glTF, OBJ, STL and PLY on request, with PBR materials, embedded procedural textures and automatic UVs.
+- **A production-ready model** — `.glb` by default, plus glTF, OBJ, STL and PLY on request, with PBR materials, embedded procedural textures and automatic UVs.
 - **Preview renders** — a 2K four-angle `views.png`, a hero shot, a 6-view turnaround and a diagnostic sheet, all rendered on your CPU.
 - **Errors that tell you the fix** — stable `TF001`–`TF045` codes with a `fix:` hint, plus `inspect` and `compare` to catch regressions.
 
@@ -87,13 +96,14 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 ```
 
 - Full command, binary, MCP and skills reference: [`docs/CLI.md`](docs/CLI.md)
-- Recipe API, materials, views and budgets: [`docs/API.md`](docs/API.md)
-- More renders (sloop sheets, storm lantern): [`docs/GALLERY.md`](docs/GALLERY.md)
+- Recipe API, materials, realism guidelines and budgets: [`docs/API.md`](docs/API.md)
+- More renders (sloop hull, storm lantern, bench, supercar): [`docs/GALLERY.md`](docs/GALLERY.md)
 
 ## Good to know
 
-- Previews come from a CPU rasterizer with a fixed studio rig — great for checking and presenting an asset, not for offline film rendering.
-- v0.1.0 is static geometry and materials: no keyframe animation, rigging or explorable environments yet.
+- Previews come from a CPU rasterizer with a fixed studio rig — a strong studio QA render, not an offline film render. Final photorealism depends on recipe detail and the lighting/HDRI in Blender, Godot, three.js or another PBR engine.
+- Textures are tileable procedural greyscale patterns multiplied by each material's color. Ten kinds are built in; recipes cannot upload photo textures yet.
+- v0.1.1 is static geometry and materials: no keyframe animation, rigging or explorable environments yet.
 - The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux and Apple Silicon, tiny float tolerance on Windows and Intel macOS). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
 
 ## License

@@ -11,7 +11,7 @@ import { compareSnapshots, inspectFile, loadSnapshot } from "./diagnose.ts";
 import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.ts";
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 export {
   SKILLS,
@@ -86,7 +86,7 @@ sphere({radius,widthSegments?,heightSegments?}) · torus({radius,tube,radialSegm
 loft({sections:[{z,points:[[x,y]]}],cap?,smooth?}) · tube({points:[[x,y,z]],radius,radialSegments?,closed?,caps?})
 extrude({points:[[x,y]],depth}) // XY outline extruded along Z, centred
 transformGeometry(g,{pos?,rot?,scale?,quat?}) · mergeGeometries(gs) · flatFaces(g) · flatGeometry(g) · smoothNormals(pos,idx)
-MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"checker"}
+MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"brick"|"concrete"|"rust"|"leather"|"paint"|"checker"} // texture every major surface by default
 Budget: {triangles?,bytes?,parts?,maxDimension?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
 Transform: {pos?:[x,y,z],rot?:[x,y,z] radians,scale?:number|[x,y,z],quat?:[x,y,z,w]}
 Recipe: write recipes/<name>.ts from the minimal recipe in "tideforge skill tideforge-recipe" · fast loop: "tideforge quick recipe.ts"

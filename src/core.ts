@@ -352,8 +352,20 @@ export function hexToSrgb(hex: string): Rgb {
 
 import type { Geometry } from "./geometry.ts";
 
-export type TextureKind = "wood" | "metal" | "fabric" | "stone" | "checker";
-export const TEXTURE_KINDS: TextureKind[] = ["wood", "metal", "fabric", "stone", "checker"];
+export type TextureKind =
+  | "wood"
+  | "metal"
+  | "fabric"
+  | "stone"
+  | "brick"
+  | "concrete"
+  | "rust"
+  | "leather"
+  | "paint"
+  | "checker";
+export const TEXTURE_KINDS: TextureKind[] = [
+  "wood", "metal", "fabric", "stone", "brick", "concrete", "rust", "leather", "paint", "checker",
+];
 
 export interface MaterialSpec {
   /** sRGB colour: "#rrggbb" or [r, g, b] in 0-255. */
@@ -416,6 +428,50 @@ export function texturePattern(kind: TextureKind, u: number, v: number): number 
       const n = texNoise(uu, vv, 4, 4, 61) * 0.5 + texNoise(uu, vv, 8, 8, 67) * 0.3 + texNoise(uu, vv, 16, 16, 71) * 0.2;
       const crack = Math.abs(texNoise(uu, vv, 6, 6, 73) - 0.5) < 0.035 ? 0.78 : 1;
       return (0.64 + 0.34 * n) * crack;
+    }
+    case "brick": {
+      // 8 courses x 4 stretchers per 2 m tile (~0.5 x 0.25 m bricks) with 3 cm mortar.
+      const rows = 8, cols = 4;
+      const row = Math.floor(vv * rows);
+      const ucol = uu * cols + ((row & 1) ? 0.5 : 0);
+      const col = Math.floor(ucol);
+      const fu = ucol - col, fv = vv * rows - row;
+      if (fu < 0.06 || fu > 0.94 || fv < 0.12 || fv > 0.88) {
+        return 0.54 + 0.1 * texNoise(uu, vv, 24, 24, 151);
+      }
+      const cmod = ((col % cols) + cols) % cols;
+      const tone = texHash(cmod, row, 149);
+      const grain = texNoise(uu, vv, 24, 24, 151) * 0.6 + texNoise(uu, vv, 48, 48, 157) * 0.4;
+      return 0.72 + 0.18 * tone + 0.1 * grain;
+    }
+    case "concrete": {
+      const broad = texNoise(uu, vv, 3, 3, 113);
+      const mid = texNoise(uu, vv, 10, 10, 127);
+      const fine = texNoise(uu, vv, 32, 32, 131);
+      const pore = texNoise(uu, vv, 40, 40, 137) < 0.06 ? 0.84 : 1;
+      const pour = 0.5 + 0.5 * Math.sin((vv * 3 + texNoise(uu, vv, 4, 4, 139) * 0.8) * Math.PI * 2);
+      return (0.72 + 0.16 * broad + 0.09 * mid + 0.05 * fine - 0.03 * pour) * pore;
+    }
+    case "rust": {
+      const broad = texNoise(uu, vv, 3, 3, 83);
+      const mid = texNoise(uu, vv, 9, 9, 89);
+      const fine = texNoise(uu, vv, 24, 24, 97);
+      const pit = texNoise(uu, vv, 48, 48, 101) < 0.14 ? 0.8 : 1;
+      const flake = mid > 0.58 ? 0.88 : 1;
+      return (0.58 + 0.24 * broad + 0.2 * mid + 0.08 * fine) * pit * flake;
+    }
+    case "leather": {
+      const broad = texNoise(uu, vv, 4, 4, 157);
+      const grain = texNoise(uu, vv, 28, 28, 163) * 0.6 + texNoise(uu, vv, 56, 56, 167) * 0.4;
+      const crease = Math.abs(texNoise(uu, vv, 12, 12, 173) - 0.5) < 0.045 ? 0.86 : 1;
+      return (0.68 + 0.18 * broad + 0.14 * grain) * crease;
+    }
+    case "paint": {
+      // Subtle clear-coat / orange-peel variation for painted metal, cars and appliances.
+      const peel = texNoise(uu, vv, 96, 96, 179);
+      const flow = texNoise(uu, vv, 6, 6, 181);
+      const fleck = texNoise(uu, vv, 48, 48, 191);
+      return 0.9 + 0.055 * flow + 0.04 * (peel - 0.5) + 0.025 * (fleck - 0.5);
     }
     case "checker": {
       const cx = Math.floor(uu * 8), cy = Math.floor(vv * 8);

@@ -110,17 +110,17 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 
 | Skill | Use when |
 | --- | --- |
-| `tideforge` | Start here: self-contained 5-step fast path (enough alone for a clean asset), primitive chooser, 6-question visual QA, quick error fixes, skill map |
-| `tideforge-reference` | Look-before-you-model ritual: 3–6 real images (fast key-free fetch via `tideforge refs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
-| `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), minimal recipe, API, shape patterns, common mistakes |
-| `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) + roughness/metallic/texture/alpha rules |
-| `tideforge-look` | 6-question visual QA, defect → fix table, `view` angles/modes, stop rule |
+| `tideforge` | Start here: self-contained 5-step fast path for realistic, textured PBR assets, primitive chooser, 7-question visual QA, quick error fixes, skill map |
+| `tideforge-reference` | Look-before-you-model ritual: 3–6 real reference photos with material close-ups (fast key-free fetch via `tideforge refs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
+| `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), realistic layered starter recipe, realism/detail pass, API, shape patterns, common mistakes |
+| `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) with textures on major surfaces + roughness/metallic/texture/alpha rules |
+| `tideforge-look` | 7-question visual QA including materials/textures/toy-look check, defect → fix table, `view` angles/modes, stop rule |
 | `tideforge-debug` | Common recipe mistakes first, then every `TFxxx` gremlin → cause → fix, budget cuts, 3-strike rule |
-| `tideforge-workflow` | New-asset loop, edit-with-`--against` regression, token discipline, finish checklist, report template |
+| `tideforge-workflow` | New-asset loop with realism pass, edit-with-`--against` regression, token discipline, finish checklist, report template |
 | `tideforge-mcp` | MCP config snippets, 8-tool map, compact call order |
 
 Skills spell commands as `./tideforge …` (standalone binary in your workspace folder); from a source checkout without the binary substitute `node src/cli.ts …`.
-Typical agent loop: load `tideforge` alone → reference images (or `assumed: true`) → write `recipes/<name>.ts` from the skill skeleton → `quick` → open `views.png`, fix the biggest mismatch (≤3 passes) → report honestly.
+Typical agent loop: load `tideforge` alone → reference photos (or `assumed: true`) → write `recipes/<name>.ts` from the realistic starter recipe → `quick` → open `views.png`, fix the biggest mismatch (≤3 blockout passes) → one realism/detail pass (textures on every major surface, secondary forms, hardware, wear) → report honestly.
 
 ### MCP server
 
@@ -174,7 +174,7 @@ Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (meas
 src/core.ts        math, color, textures, materials, scene DSL, compiler, camera presets, quatLookAt
 src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, flat/merge helpers
 src/formats.ts     GLB/glTF(+embedded PNG textures + cameras), OBJ/MTL, STL, PLY, format readers
-src/texture-data.ts generated base64 PNGs for the 5 procedural textures (npm run textures:sync)
+src/texture-data.ts generated base64 PNGs for the 10 procedural textures (npm run textures:sync)
 src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snapshot compare
 src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
@@ -201,7 +201,7 @@ examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass can
 docs/CLI.md        this file
 docs/API.md        recipe API reference
 docs/GALLERY.md    full render gallery (linked from README)
-docs/media/        renders (turntable GIF, car, bench, views, hero, sheet, diagnostics, lantern)
+docs/media/        renders (car, bench, lantern, sloop views/hero/sheet/diagnostics, turntable GIF)
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
@@ -218,7 +218,7 @@ npm run skills:sync                         # after editing any skills/<name>/SK
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
 npm run parity -- --gates                   # 15 Node ↔ tiny parity checks + size/speed gates
-git tag v0.1.0 && git push origin v0.1.0    # publishes the 4 binaries + SHA256SUMS release (maintainers)
+git tag v0.1.1 && git push origin v0.1.1    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts quick examples/lantern.ts
@@ -235,8 +235,8 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 ## Honest limits
 
 - The renderer is a CPU rasterizer (no PBR image-based lighting, no runtime lights beyond the fixed studio rig, no shadows across transparent parts); previews are for validation and presentation, not offline film rendering.
-- Procedural textures are tileable greyscale patterns chosen by name; recipes cannot upload arbitrary image files.
+- Procedural textures are 10 tileable greyscale patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `checker`) chosen by name and multiplied by the material color; recipes cannot upload arbitrary image files and there are no normal/roughness/occlusion texture maps yet. Realistic output comes from combining textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux and Apple Silicon (Windows and Intel macOS: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
-- Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet.
+- Scope for v0.1.1 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
 - The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it).
