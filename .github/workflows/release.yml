@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: release (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+            asset: tideforge-linux-x64
+            built: dist/tideforge
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            asset: tideforge-linux-arm64
+            built: dist/tideforge
+          - name: macos-universal
+            os: macos-latest
+            universal: "1"
+            asset: tideforge-macos-universal
+            built: dist/tideforge
+          - name: windows-x64
+            os: windows-latest
+            asset: tideforge-windows-x64.exe
+            built: dist/tideforge.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - name: Install zlib (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Install MinGW-w64 gcc + zlib (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib
+      - name: Build tiny binary (Linux/macOS)
+        if: runner.os != 'Windows'
+        env:
+          TIDEFORGE_UNIVERSAL: ${{ matrix.universal }}
+        run: node scripts/build-tiny.mjs
+      - name: Build tiny binary (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: node scripts/build-tiny.mjs
+      - name: Parity suite (Node vs tiny)
+        run: node scripts/parity-tiny.mjs
+      - name: Stage release asset
+        shell: bash
+        run: cp "${{ matrix.built }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: release
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: |
+          sha256sum tideforge-linux-x64 tideforge-linux-arm64 tideforge-macos-universal tideforge-windows-x64.exe > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish GitHub Release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            tideforge-linux-x64 tideforge-linux-arm64 tideforge-macos-universal tideforge-windows-x64.exe SHA256SUMS \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Tideforge ${GITHUB_REF_NAME}" \
+            --generate-notes

@@ -13,11 +13,11 @@ If you have no web/image tools: write the block from the best knowledge you have
 - Search the subject plus: `reference`, `3/4 view`, `side profile`, `front view`, `top view`, `dimensions`, `isolated`.
 - Pick 3–6 clear, well-lit images with plain backgrounds. Cover: one 3/4 front, one side/profile, one top or close-up detail. Add rear/alternate if available.
 
-**Download fast (no API key, ~10 s, from repo root):**
+**Download fast (no API key, ~10 s, from your workspace folder):**
 ```bash
-node scripts/fetch-refs.mjs "storm lantern" --name lantern --n 6
+./tideforge refs "storm lantern" --name lantern --n 6
 ```
-Writes `/tmp/tideforge-refs/lantern/ref1.jpg` … `ref6.jpg` + `sources.txt` from a web image search (top results from across the web, parallel, ~30–150 KB previews). Use 2–4 plain nouns, not a sentence; vary the query (`"storm lantern side view"`) if results are weak or wrong.
+Writes `/tmp/tideforge-refs/lantern/ref1.jpg` … `ref6.jpg` + `sources.txt` from a web image search (top results across sites, parallel, ~30–150 KB previews; calls system `curl`; source clone without the binary: use `node src/cli.ts` in place of `./tideforge`). Use 2–4 plain nouns, not a sentence; vary the query (`"storm lantern side view"`) if results are weak or wrong.
 
 **Already have an image URL or built-in image tools?**
 - Browser/web-search tool with image preview: view images directly — fastest when available.
@@ -51,7 +51,7 @@ views: hero eye/target, close-up eye/target for the key detail
 ## 4. Blockout → render → compare loop
 
 1. Build only the `shapes` primitives with the `palette` colors (no micro-details yet). Copy the closest part menu from `tideforge-recipe` and resize it.
-2. `node src/cli.ts quick recipes/<name>.ts` → open `out/<name>/views.png`.
+2. `./tideforge quick recipes/<name>.ts` → open `out/<name>/views.png`.
 3. Compare and fix only the **biggest** mismatch per pass, in this order:
    a. silhouette + proportions (W:H:D and part positions)
    b. main color blocks and material read

@@ -39,18 +39,17 @@ You describe the asset. Your AI agent does the rest, using Tideforge's 8 built-i
 ```text
 Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiutano-svg/tideforge and use it for my 3D asset.
 
-1. Clone the repo into a workspace folder: git clone https://github.com/satoshiutano-svg/tideforge.git && cd tideforge
-   Do not run npm install. Run the CLI as `node src/cli.ts` (needs Node >= 22.18; if Node is missing or older, stop and tell me how to install it).
-   Only if I ask for the single binary: `npm run binary` (needs Bun and a C compiler) and use ./dist/tideforge instead.
-2. Read skills/tideforge/SKILL.md first — that one skill is enough to build a clean asset. Load other skills from skills/<name>/SKILL.md or `node src/cli.ts skill <name>` only when needed.
-3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference images with `node scripts/fetch-refs.mjs "<my subject>"` (or your own image tools), view them all, write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
-4. Write `recipes/<name>.ts` from the skeleton in skills/tideforge/SKILL.md (minimal recipe in skills/tideforge-recipe/SKILL.md; palettes in skills/tideforge-materials/SKILL.md), then loop `node src/cli.ts quick recipes/<name>.ts` until it exits 0. Open out/<name>/views.png, compare with the references, fix the biggest mismatch (max 3 passes).
-5. Show me out/<name>/views.png, report the final stats line, and honestly say what still differs from the references. Never commit out/ or dist/.
+1. Download the standalone Tideforge binary for my OS (Linux x64/arm64, macOS universal, Windows x64) from https://github.com/satoshiutano-svg/tideforge/releases and save it as `tideforge` (macOS/Linux) or `tideforge.exe` (Windows) in a workspace folder — no Node, Bun, npm or Python needed. On macOS/Linux run `chmod +x tideforge`, then run every command from that folder as `./tideforge`. On Windows run `.\tideforge.exe` instead.
+   If no release download works, fall back to `git clone https://github.com/satoshiutano-svg/tideforge.git && cd tideforge` and use `node src/cli.ts` everywhere instead of `./tideforge` (needs Node >= 22.18; do not run npm install).
+2. Read the first skill with `./tideforge skill tideforge` — that one skill is enough to build a clean asset. Load other skills with `./tideforge skill <name>` only when needed.
+3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference images with `./tideforge refs "<my subject>"` (binary uses system curl; or use your own image tools), view them all, write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
+4. Write `recipes/<name>.ts` from the skeleton in the `tideforge` skill, then loop `./tideforge quick recipes/<name>.ts` until it exits 0. Open `out/<name>/views.png`, compare with the references, fix the biggest mismatch (max 3 passes).
+5. Show me `out/<name>/views.png`, report the final stats line, and honestly say what still differs from the references. Never commit `out/` or `dist/`.
 
 My asset: <describe your asset here>
 ```
 
-Node ≥ 22.18 is the only requirement on your computer. Tideforge installs nothing (`npm install` is never needed).
+No runtime to install: the standalone binary needs nothing on your computer (system `curl` only for reference image downloads). Prefer source? Clone the repo and run `node src/cli.ts` with Node ≥ 22.18 — no `npm install` ever needed.
 
 ## What you get
 
@@ -60,7 +59,15 @@ Node ≥ 22.18 is the only requirement on your computer. Tideforge installs noth
 
 ## For developers
 
-Clone and run directly with Node ≥ 22.18 (zero dependencies, no build step):
+Grab a prebuilt binary from [Releases](https://github.com/satoshiutano-svg/tideforge/releases) (Linux x64/arm64, macOS universal, Windows x64 + `SHA256SUMS`) — no runtime needed:
+
+```bash
+# Linux x64 example; use the matching asset for your OS
+curl -LO https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64
+chmod +x tideforge-linux-x64 && ./tideforge-linux-x64 quick examples/lantern.ts
+```
+
+Or clone and run from source with Node ≥ 22.18 (zero dependencies, no build step):
 
 ```bash
 git clone https://github.com/satoshiutano-svg/tideforge.git
@@ -79,7 +86,7 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 
 - Previews come from a CPU rasterizer with a fixed studio rig — great for checking and presenting an asset, not for offline film rendering.
 - v0.1.0 is static geometry and materials: no keyframe animation, rigging or explorable environments yet.
-- The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux/macOS, tiny float tolerance on Windows). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
+- The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux/macOS, tiny float tolerance on Windows). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
 
 ## License
 

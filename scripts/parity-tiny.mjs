@@ -553,6 +553,21 @@ check("error path: check missing.ts exits nonzero with same message", () => {
   return sameText((n.stdout + n.stderr).trim(), (t.stdout + t.stderr).trim(), "error message");
 });
 
+// 15) refs usage validation (offline; live fetching is manual because it needs the network)
+check("refs usage errors: missing subject + bad --n match", () => {
+  const a1 = runNode(["refs"]);
+  const t1 = runTiny(["refs"]);
+  expect(a1.status === 2 && t1.status === 2, `expected exit 2, got node=${a1.status} tiny=${t1.status}`);
+  const a2 = runNode(["refs", "lantern", "--n", "99"]);
+  const t2 = runTiny(["refs", "lantern", "--n", "99"]);
+  expect(a2.status === 2 && t2.status === 2, `expected exit 2, got node=${a2.status} tiny=${t2.status}`);
+  return sameText(
+    (a1.stdout + a1.stderr).trim() + "\n" + (a2.stdout + a2.stderr).trim(),
+    (t1.stdout + t1.stderr).trim() + "\n" + (t2.stdout + t2.stderr).trim(),
+    "refs usage errors",
+  );
+});
+
 // Summary + gates
 const size = fs.statSync(bin).size;
 const sizeMB = size / (1024 * 1024);

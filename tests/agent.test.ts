@@ -10,6 +10,14 @@ import {
 } from "../src/learn.ts";
 import { SKILLS, SKILL_NAMES, SKILL_MD, installSkills, skillCatalog, skillInstallTargets } from "../src/mcp.ts";
 import { checkRecipe } from "../src/build.ts";
+import {
+  defaultRefsRoot,
+  parseSearchPage,
+  pickRefResults,
+  refCandidateUrls,
+  refsOutputDir,
+  slugify,
+} from "../src/refs.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "src", "cli.ts");
@@ -91,33 +99,34 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
     const lines = file.replace(/\n$/, "").split("\n").length;
     const max = name === "tideforge-recipe" ? 130 : name === "tideforge" ? 110 : 80;
     assert.ok(lines <= max, `${name}: ${lines} lines exceeds budget ${max}`);
-    // Small models copy commands literally: no bare `tideforge <cmd>` that only works with the binary.
+    // Skills are binary-first: commands are `./tideforge <cmd>`; source clone fallback is only noted in prose.
     assert.doesNotMatch(
       file,
-      /(^|[ \t`])tideforge (quick|new|build|view|check|inspect|compare|mcp|skill|learn)\b/m,
-      `${name}: use \`node src/cli.ts <cmd>\` (binary note is fine, bare commands are not)`,
+      /node src\/cli\.ts [a-z]/,
+      `${name}: use \`./tideforge <cmd>\`; mention \`node src/cli.ts\` only as a fallback`,
     );
   }
 
   // Every command a skill tells the agent to run must be a real CLI subcommand.
-  const allowedCmds = new Set(["quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn"]);
+  const allowedCmds = new Set(["quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn", "refs"]);
   const seenCmds = new Set<string>();
   for (const name of SKILL_NAMES) {
-    for (const m of SKILLS[name].content.matchAll(/node src\/cli\.ts ([a-z][a-z-]*)/g)) {
+    for (const m of SKILLS[name].content.matchAll(/\.\/tideforge ([a-z][a-z-]*)/g)) {
       assert.ok(allowedCmds.has(m[1]), `${name}: unknown CLI subcommand "${m[1]}"`);
       seenCmds.add(m[1]);
     }
   }
   assert.deepEqual([...seenCmds].sort(), [...allowedCmds].sort(), "skills should cover every CLI subcommand");
+  assert.match(SKILLS.tideforge.content, /node src\/cli\.ts/, "front door must explain the source-clone fallback");
 
   // Content contracts agents rely on.
   const front = SKILLS.tideforge.content;
   assert.equal(SKILL_MD, front);
   for (const name of SKILL_NAMES) assert.ok(front.includes(name), `front door must mention ${name}`);
-  assert.match(front, /node src\/cli\.ts quick/);
+  assert.match(front, /\.\/tideforge quick/);
   assert.match(front, /export default defineAsset\(/);
-  assert.match(front, /node src\/cli\.ts mcp/);
-  assert.match(front, /node src\/cli\.ts learn/);
+  assert.match(front, /\.\/tideforge mcp/);
+  assert.match(front, /\.\/tideforge learn/);
   assert.match(front, /Primitive chooser/);
   assert.match(front, /Silhouette/);
   assert.match(front, /REFERENCE/);
@@ -126,7 +135,7 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
   assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/tideforge-refs/);
   assert.match(SKILLS["tideforge-reference"].content, /assumed: true/);
   assert.match(SKILLS["tideforge-reference"].content, /REFERENCE/);
-  assert.match(SKILLS["tideforge-reference"].content, /scripts\/fetch-refs\.mjs/);
+  assert.match(SKILLS["tideforge-reference"].content, /\.\/tideforge refs/);
   assert.match(SKILLS["tideforge-recipe"].content, /defineAsset/);
   assert.match(SKILLS["tideforge-recipe"].content, /Part breakdown menu/);
   assert.match(SKILLS["tideforge-recipe"].content, /Chair/);
@@ -204,31 +213,73 @@ test("skill installer writes all 8 skills for claude, codex and opencode", () =>
   }
 });
 
-test("README prompt matches PROMPT.txt", () => {
+test("README prompt matches PROMPT.txt and points at binary + refs", () => {
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
   const match = /```text\n([\s\S]*?)\n```/.exec(readme);
   assert.ok(match, "README must contain the fenced text prompt");
-  assert.equal(match[1] + "\n", fs.readFileSync(path.join(ROOT, "PROMPT.txt"), "utf8"));
+  const prompt = fs.readFileSync(path.join(ROOT, "PROMPT.txt"), "utf8");
+  assert.equal(match[1] + "\n", prompt);
   assert.match(readme, /\[`PROMPT\.txt`\]\(PROMPT\.txt\)/);
+  assert.match(prompt, /releases/);
+  assert.match(prompt, /\.\/tideforge refs/);
+  assert.doesNotMatch(prompt, /fetch-refs/);
 });
 
-test("fetch-refs helper: help works and bad args exit 2", () => {
-  const script = path.join(ROOT, "scripts", "fetch-refs.mjs");
-  const run = (args: string[]) => spawnSync(NODE, [script, ...args], { encoding: "utf8", timeout: 15_000 });
-  const help = run(["--help"]);
-  assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /Usage: node scripts\/fetch-refs\.mjs/);
-  assert.match(help.stdout, /\/tmp\/tideforge-refs/);
-  assert.match(help.stdout, /Searches the web/i);
-  const missing = run([]);
+test("refs: CLI validation, search-page parsing, filtering and output dirs", () => {
+  const missing = runCli(["refs"]);
   assert.equal(missing.status, 2);
-  assert.match(missing.stderr, /missing subject/);
-  const badN = run(["lantern", "--n", "99"]);
+  assert.match(missing.stderr, /refs needs a search phrase/);
+  const badN = runCli(["refs", "lantern", "--n", "99"]);
   assert.equal(badN.status, 2);
   assert.match(badN.stderr, /--n must be an integer 1\.\.12/);
-  const unknown = run(["lantern", "--bogus"]);
+  const unknown = runCli(["refs", "lantern", "--bogus"]);
   assert.equal(unknown.status, 2);
-  assert.match(unknown.stderr, /unknown option/);
+  assert.match(unknown.stderr, /Unknown option: --bogus/);
+
+  const state = {
+    serpList: {
+      items: [
+        {
+          origUrl: "https://example.com/a.jpg",
+          image: "//img.example.com/a-thumb.jpg",
+          origWidth: 800,
+          origHeight: 600,
+          snippet: { title: "A &amp; B", url: "https://example.com/a", domain: "example.com" },
+          viewerData: {
+            preview: [
+              { url: "https://img.example.com/a-1200.jpg", w: 1200, h: 900, fileSizeInBytes: 90000 },
+              { url: "https://img.example.com/a-600.jpg", w: 600, h: 450, fileSizeInBytes: 40000 },
+              { url: "https://img.example.com/a-icon.jpg", w: 100, h: 75, fileSizeInBytes: 1000 },
+            ],
+          },
+        },
+        { origUrl: "https://example.com/banner.jpg", origWidth: 1600, origHeight: 300, image: "https://img.example.com/banner.jpg" },
+        { origUrl: "https://example.com/tall.jpg", origWidth: 300, origHeight: 1200, image: "https://img.example.com/tall.jpg" },
+        { origUrl: "https://example.com/a.jpg", origWidth: 800, origHeight: 600, image: "https://img.example.com/a-dup.jpg" },
+        { origUrl: "https://example.com/c.jpg", origWidth: 1024, origHeight: 768, image: "https://img.example.com/c.jpg" },
+      ],
+    },
+  };
+  const encoded = JSON.stringify(state).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const html = `<html><div data-state="${encoded}"></div></html>`;
+  const items = parseSearchPage(html);
+  assert.ok(items.length >= 5);
+  const picked = pickRefResults(items, 6);
+  assert.deepEqual(picked.map((p) => p.origUrl), ["https://example.com/a.jpg", "https://example.com/c.jpg"]);
+  assert.equal(pickRefResults(items, 1).length, 1);
+
+  assert.deepEqual(refCandidateUrls(picked[0]), [
+    "https://img.example.com/a-600.jpg",
+    "https://example.com/a.jpg",
+    "https://img.example.com/a-thumb.jpg",
+  ]);
+  assert.deepEqual(refCandidateUrls({ origUrl: "https://example.com/only.jpg" }), ["https://example.com/only.jpg"]);
+
+  assert.equal(slugify("Storm Lantern!"), "storm_lantern");
+  assert.equal(slugify("!!!"), "refs");
+  assert.equal(refsOutputDir({ query: "storm lantern" }), path.join(defaultRefsRoot(), "storm_lantern"));
+  assert.equal(refsOutputDir({ query: "storm lantern", name: "Lantern 2" }), path.join(defaultRefsRoot(), "lantern_2"));
+  assert.equal(refsOutputDir({ query: "x", out: "/tmp/opencode/custom-refs" }), "/tmp/opencode/custom-refs");
 });
 
 test("CLI skill: list, print one, install via --home, unknown exits 2", () => {

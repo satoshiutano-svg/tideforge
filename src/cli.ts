@@ -35,6 +35,7 @@ import {
   rejectLesson,
   revertLessons,
 } from "./learn.ts";
+import { RefsError, fetchReferenceImages, refsOutputDir } from "./refs.ts";
 
 const HELP = `tideforge — fast procedural 3D asset builder
 
@@ -49,6 +50,7 @@ USAGE
   tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
   tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
                                                Gated lessons: add -> eval -> user approve -> prompt
+  tideforge refs "<subject>" [options]         Fetch 3-6 web reference images (no API key)
   tideforge --help | --version
 
 QUICK OPTIONS
@@ -84,6 +86,11 @@ VIEW OPTIONS
   --out DIR              Output dir (default out/<name>)
   --no-ground            No studio ground/shadow in beauty mode
   --fast                 ssaa 1 + faster PNG encoding
+
+REFS OPTIONS
+  --name SLUG            Folder under /tmp/tideforge-refs/ (default: slug of subject)
+  --n N                  Number of images, 1-12 (default 6)
+  --out DIR              Exact output folder
 
 EXIT CODES  0 ok  ·  1 asset/check/regression failure  ·  2 usage or IO error
 `;
@@ -144,7 +151,7 @@ interface Parsed {
 
 function parseArgv(argv: string[]): Parsed {
   const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install"]);
-  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode"]);
+  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "name", "n"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -510,6 +517,32 @@ async function cmdMcp(): Promise<number> {
   return 0;
 }
 
+async function cmdRefs(parsed: Parsed): Promise<number> {
+  const { args, flags } = parsed;
+  const query = args.join(" ").trim();
+  if (!query) throw new UsageError('refs needs a search phrase, e.g. "storm lantern"');
+  const n = intFlag(flags.n, "n", 1, 12) ?? 6;
+  const name = typeof flags.name === "string" ? flags.name : "";
+  const out = typeof flags.out === "string" ? flags.out : undefined;
+  try {
+    const res = await fetchReferenceImages({ query, name, n, out });
+    console.log(`ok ${res.files.length} reference image${res.files.length === 1 ? "" : "s"} → ${res.outDir}`);
+    console.log(`  ${res.files.join(" ")} + sources.txt`);
+    console.log("next: open every image, then write the REFERENCE block in the recipe");
+    return 0;
+  } catch (err) {
+    if (!(err instanceof RefsError)) throw err;
+    console.error(`err ${err.message}`);
+    if (err.kind === "empty") {
+      console.error("next: try a shorter/different search phrase, or use your browser/web-search image tools");
+    } else {
+      const fallbackDir = refsOutputDir({ query, name, out });
+      console.error(`next: use your browser/web-search image tools, or curl a known image URL into ${fallbackDir}`);
+    }
+    return 1;
+  }
+}
+
 async function cmdSkill(parsed: Parsed): Promise<number> {
   const { args, flags } = parsed;
   if (flags.install) {
@@ -773,6 +806,8 @@ async function main(): Promise<number> {
         return await cmdQuick(parsed);
       case "learn":
         return await cmdLearn(parsed);
+      case "refs":
+        return await cmdRefs(parsed);
       case "__preview": {
         // Internal worker entry used by buildRecipe to render previews in parallel.
         const [recipe, kind] = parsed.args;

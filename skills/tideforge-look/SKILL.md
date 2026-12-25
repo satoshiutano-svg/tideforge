@@ -7,10 +7,10 @@ description: Tideforge visual QA and preview loop: read views.png with a 6-quest
 
 ## Default loop
 
-1. `node src/cli.ts quick recipes/<name>.ts` → `out/<name>/views.png` (fast 1024² 2×2 sheet) + GLB.
+1. `./tideforge quick recipes/<name>.ts` → `out/<name>/views.png` (fast 1024² 2×2 sheet) + GLB.
 2. Open `views.png` once and compare with the references. Fix the **biggest** mismatch, rerun `quick`, view the new sheet again.
-3. Need one more angle or detail? Use `node src/cli.ts view` (below), not a full rebuild.
-4. Only when the user wants a showcase: `node src/cli.ts build recipes/<name>.ts --preview all`.
+3. Need one more angle or detail? Use `./tideforge view` (below), not a full rebuild.
+4. Only when the user wants a showcase: `./tideforge build recipes/<name>.ts --preview all`.
 
 What `views.png` shows: four orbit renders at elevation 19° — top-left az −35° (front-left 3/4), top-right az 55° (front-right 3/4), bottom-left az 145° (back-right 3/4), bottom-right az 235° (back-left 3/4).
 
@@ -43,9 +43,9 @@ Fix the **biggest** failed question first. Max 3 blockout passes + 1 detail pass
 ## `view` — one angle without rebuilding
 
 ```bash
-node src/cli.ts view recipes/<name>.ts --camera closeup --size 512 --fast
-node src/cli.ts view recipes/<name>.ts --azimuth 90 --elevation 15 --size 512 --fast
-node src/cli.ts view recipes/<name>.ts --mode normals --size 512 --fast
+./tideforge view recipes/<name>.ts --camera closeup --size 512 --fast
+./tideforge view recipes/<name>.ts --azimuth 90 --elevation 15 --size 512 --fast
+./tideforge view recipes/<name>.ts --mode normals --size 512 --fast
 ```
 
 - Modes: `beauty` (default), `clay` (shape only), `wireframe` (density/holes), `normals` (shading/winding), `albedo` (flat colors), `uv` (texture stretch).

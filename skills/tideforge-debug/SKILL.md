@@ -5,7 +5,7 @@ description: Tideforge debugging playbook: common recipe mistakes first, every T
 
 # Debugging Tideforge assets
 
-Run `node src/cli.ts quick recipes/<name>.ts` (or `node src/cli.ts check recipes/<name>.ts --json`).
+Run `./tideforge quick recipes/<name>.ts` (or `./tideforge check recipes/<name>.ts --json`).
 Read the **first `err` line** only, apply its `fix:`, rerun. Warnings do not block; errors do.
 
 ## Common recipe mistakes (check these first)
@@ -57,8 +57,8 @@ Budget is explicit per recipe (`budget: { triangles, bytes, parts, maxDimension?
 ## Winding, normals, inspect, compare
 
 - Prefer built-in geometry — normals and winding are correct. Custom faces: `flatFaces(faces, center)` with `center` inside the solid.
-- `node src/cli.ts inspect out/<name>/<name>.glb` → stats, bounds, materials, top parts, gremlins (works on glb/gltf/obj/stl/ply).
-- `node src/cli.ts compare oldDir newDir` or `build --out new --against old` → deltas + checks; exit 1 on newly failing checks.
+- `./tideforge inspect out/<name>/<name>.glb` → stats, bounds, materials, top parts, gremlins (works on glb/gltf/obj/stl/ply).
+- `./tideforge compare oldDir newDir` or `build --out new --against old` → deltas + checks; exit 1 on newly failing checks.
 - Structural glTF errors (TF014–TF018) mean the file is corrupt — rebuild with `--format glb`; if it persists, report a Tideforge bug.
 
 ## 3-strike rule

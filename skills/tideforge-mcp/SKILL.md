@@ -5,7 +5,7 @@ description: Set up and use the Tideforge stdio MCP server: config snippets for 
 
 # Tideforge over MCP
 
-Server: `node src/cli.ts mcp` from the repo (built binary: `/absolute/path/to/tideforge mcp`).
+Server: `./tideforge mcp` (or `/absolute/path/to/tideforge mcp`; source clone without the binary: use `node src/cli.ts` in place of `./tideforge`).
 Zero dependencies, JSON-RPC over stdio. Approving lessons stays user-only on the CLI.
 
 ## Add the server

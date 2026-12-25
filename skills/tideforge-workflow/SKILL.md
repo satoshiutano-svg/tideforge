@@ -9,21 +9,21 @@ description: Tideforge command loop, edit-with-against regression check, token d
 
 1. Reference: 3–6 images → view → `REFERENCE` block (or `assumed: true` when offline).
 2. Write `recipes/<name>.ts` from the minimal recipe in `tideforge-recipe` + palette from `tideforge-materials`.
-3. `node src/cli.ts quick recipes/<name>.ts` → fix `err` lines → open `out/<name>/views.png` → fix the biggest mismatch (max 3 blockout passes + 1 detail pass).
-4. Unclear detail/angle only: `node src/cli.ts view recipes/<name>.ts --azimuth 90 --elevation 15 --size 512 --fast` or a `--camera closeup` preset.
+3. `./tideforge quick recipes/<name>.ts` → fix `err` lines → open `out/<name>/views.png` → fix the biggest mismatch (max 3 blockout passes + 1 detail pass).
+4. Unclear detail/angle only: `./tideforge view recipes/<name>.ts --azimuth 90 --elevation 15 --size 512 --fast` or a `--camera closeup` preset.
 5. Run the finish checklist and report.
 
 ## Changing an approved asset (never compare against the folder you just wrote)
 
 1. Build to a new folder and compare:
-   `node src/cli.ts quick recipes/<name>.ts --out out/<name>_new --against out/<name>`
+   `./tideforge quick recipes/<name>.ts --out out/<name>_new --against out/<name>`
 2. Read only the compare lines + gremlins. Exit 1 = regression; fix it.
 3. Accept by rebuilding to `out/<name>` after the diff is clean, and tell the user.
 
 ## Other tasks
 
-- All formats (only when asked): `node src/cli.ts build recipes/<name>.ts --format all --preview all --report`.
-- Inspect a file: `node src/cli.ts inspect <file>` · diff builds: `node src/cli.ts compare <old> <new>`.
+- All formats (only when asked): `./tideforge build recipes/<name>.ts --format all --preview all --report`.
+- Inspect a file: `./tideforge inspect <file>` · diff builds: `./tideforge compare <old> <new>`.
 - MCP tool calls: see `tideforge-mcp`.
 
 ## Token discipline
@@ -35,7 +35,7 @@ description: Tideforge command loop, edit-with-against regression check, token d
 
 ## Finish checklist
 
-- [ ] `node src/cli.ts quick recipes/<name>.ts` exits 0 (no `err`; warnings understood).
+- [ ] `./tideforge quick recipes/<name>.ts` exits 0 (no `err`; warnings understood).
 - [ ] `out/<name>/views.png` compared with the reference; biggest mismatches fixed or named honestly.
 - [ ] `// REFERENCE ...` comment at the top of the recipe; refs only in `/tmp/tideforge-refs/<name>/`.
 - [ ] Budget explicit; asset in metres, Y-up, front +Z, feet on `y=0`; unique part names; all palette keys used.

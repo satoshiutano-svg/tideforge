@@ -8,7 +8,7 @@ description: Start here for any Tideforge 3D asset. This one skill is enough to 
 One TypeScript recipe → game-ready GLB (+ glTF/OBJ/STL/PLY) + CPU previews + fixes.
 **You can finish a complete asset with this file alone.** Other skills are optional helpers.
 
-Run every command from the repo root. Canonical command: `node src/cli.ts` (built binary? use `tideforge` instead).
+Run commands from your workspace folder next to `./tideforge`. On Windows use `tideforge.exe`; from a source clone without the binary, use `node src/cli.ts` in place of `./tideforge`.
 World rules: **Y-up, metres, front +Z, feet on y = 0**.
 
 ## 5-step fast path
@@ -31,10 +31,10 @@ export default defineAsset({
 });
 ```
 
-2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images (fast: `node scripts/fetch-refs.mjs "<subject>"`). If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the recipe: sizes, parts, palette.
+2. **Reference (optional).** If you can fetch and view images, load `tideforge-reference` and collect 3–6 images (fast: `./tideforge refs "<subject>"`). If not, write the `// REFERENCE` block from knowledge with `assumed: true` and continue. Then edit the recipe: sizes, parts, palette.
 
 3. **Build + check:**
-   `node src/cli.ts quick recipes/my_asset.ts`
+   `./tideforge quick recipes/my_asset.ts`
    Prints 3 lines: `ok …`, output paths, and `next: …`. Writes `out/my_asset/my_asset.glb` + fast 1024² `out/my_asset/views.png`.
    On `err TFxxx … | fix: …`: apply the **first** fix and rerun. Warnings do not block.
 
@@ -98,4 +98,4 @@ More part recipes (chair, barrel, lantern, car, house, tree) are in `tideforge-r
 | `tideforge-workflow` | Edit-with-`--against` regression, finish checklist, report template |
 | `tideforge-mcp` | Using Tideforge over MCP or adding the server |
 
-Commands: `node src/cli.ts skill <name>` prints one skill · `node src/cli.ts skill --install` installs all 8 · `node src/cli.ts mcp` starts the stdio MCP server · `node src/cli.ts learn` manages lessons.
+Commands: `./tideforge skill <name>` prints one skill · `./tideforge skill --install` installs all 8 · `./tideforge mcp` starts the stdio MCP server · `./tideforge learn` manages lessons.

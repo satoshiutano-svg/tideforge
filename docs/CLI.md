@@ -1,6 +1,6 @@
 # Tideforge CLI reference
 
-Run from a clone with `node src/cli.ts <command>` (Node.js ≥ 22.18, zero dependencies) or use the built binary as `tideforge <command>` / `./dist/tideforge <command>`.
+Use the standalone binary as `tideforge <command>` (or `./tideforge <command>` / `./tideforge.exe`; no Node needed), or run from a clone with `node src/cli.ts <command>` (Node.js ≥ 22.18, zero dependencies). Prebuilt binaries for Linux x64/arm64, macOS universal and Windows x64 are attached to GitHub Releases with `SHA256SUMS`.
 
 ## Commands
 
@@ -14,6 +14,7 @@ tideforge compare <before> <after> [--json]  Diff two builds (dir or manifest.js
 tideforge mcp                                Start stdio MCP server
 tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
 tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
+tideforge refs "<subject>" [--name SLUG] [--n N] [--out DIR]
 tideforge --help | --version
 ```
 
@@ -22,6 +23,18 @@ tideforge --help | --version
 Options: `--out DIR` (default `out/<name>`), `--against PATH` (regression check), `--json`, `-q`.
 
 Compiles, writes the GLB + manifest, renders the fast 1024² four-angle `views.png` and inspects the written GLB, printing three terse lines: `ok <name> Nt Nv KB Np Nm Ns → dir`, `out <glb> + <views.png> (1024px fast)`, `next: …`. On a check/regression failure it prints the gremlin lines plus `next: fix TFxxx …` and exits 1; usage/IO errors exit 2. `--json` returns one compact object (`ok, name, out, files, stats, bounds, gremlins, comparison?, next, ms`).
+
+### `refs`
+
+Fetches 3–6 real reference images for a subject from general web image results (no API key), e.g. `tideforge refs "storm lantern" --name lantern --n 6`.
+
+| Option | Meaning |
+| --- | --- |
+| `--name SLUG` | Folder under `/tmp/tideforge-refs/` (default: slug of the subject); on Windows under `%TEMP%/tideforge-refs/`. |
+| `--n N` | Number of images to download, 1–12 (default 6). |
+| `--out DIR` | Exact output folder (overrides `--name`). |
+
+Writes `ref1.jpg` … `refN.jpg` plus `sources.txt` (title, site and source page per image); never writes into the repo. Images come from top results across sites, skipping banners/panoramas and duplicates, trying mid-size preview → original → thumbnail URLs in parallel. Node source uses built-in `fetch`; the single binary calls system `curl` on `PATH`. On failure it exits 1 with a `next:` fallback (your own image tools or `curl` a known URL); usage errors exit 2.
 
 ### `build` options
 
@@ -98,7 +111,7 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 | Skill | Use when |
 | --- | --- |
 | `tideforge` | Start here: self-contained 5-step fast path (enough alone for a clean asset), primitive chooser, 6-question visual QA, quick error fixes, skill map |
-| `tideforge-reference` | Look-before-you-model ritual: 3–6 real images (fast key-free fetch via `scripts/fetch-refs.mjs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
+| `tideforge-reference` | Look-before-you-model ritual: 3–6 real images (fast key-free fetch via `tideforge refs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
 | `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), minimal recipe, API, shape patterns, common mistakes |
 | `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) + roughness/metallic/texture/alpha rules |
 | `tideforge-look` | 6-question visual QA, defect → fix table, `view` angles/modes, stop rule |
@@ -106,7 +119,7 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 | `tideforge-workflow` | New-asset loop, edit-with-`--against` regression, token discipline, finish checklist, report template |
 | `tideforge-mcp` | MCP config snippets, 8-tool map, compact call order |
 
-Skills spell commands as `node src/cli.ts …` (source checkout); built-binary and npm users substitute `tideforge`.
+Skills spell commands as `./tideforge …` (standalone binary in your workspace folder); from a source checkout without the binary substitute `node src/cli.ts …`.
 Typical agent loop: load `tideforge` alone → reference images (or `assumed: true`) → write `recipes/<name>.ts` from the skill skeleton → `quick` → open `views.png`, fix the biggest mismatch (≤3 passes) → report honestly.
 
 ### MCP server
@@ -145,12 +158,13 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 `npm run binary` (`node scripts/build-tiny.mjs`) bundles the CLI once with Bun, then embeds it in **QuickJS 2025-09-13** (vendored under `native/quickjs/`, MIT) together with a small portable C host (`native/host.c`, `native/prelude.js`). Output `dist/tideforge` is one **~3 MB** executable (static on Linux) that:
 
-- runs all commands (`quick/build/view/check/inspect/compare/mcp/skill/learn`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
+- runs all commands (`quick/build/view/check/inspect/compare/mcp/skill/learn/refs`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
+- fetches reference images in `refs` through system `curl` on `PATH` (Node source uses built-in `fetch`); missing `curl` exits 1 with a `next:` fallback, and no other command needs network or `curl`;
 - loads external TypeScript recipes with its own TS type stripper for the recipe subset (Node source uses `module.stripTypeScriptTypes`);
 - spawns parallel preview/tile workers by re-executing itself, and speaks MCP over stdio;
 - produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output on Linux/macOS (tight float tolerance on Windows) and pixel-identical previews to Node source (checked by `npm run parity`).
 
-Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four.
+Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four. Publishing a `v*` tag runs `.github/workflows/release.yml`, builds all four, writes `SHA256SUMS`, and creates a GitHub Release with assets `tideforge-linux-x64`, `tideforge-linux-arm64`, `tideforge-macos-universal`, `tideforge-windows-x64.exe`. End users need none of the build tools; building from source still requires Node ≥ 22.18, Bun and a C compiler with zlib (maintainers only).
 
 Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (measured ~3.1 MB on Linux x64), `check` ≤ 1 s, default sloop build ≤ 2 s, `view --size 256 --fast` ≤ 5 s.
 
@@ -165,7 +179,8 @@ src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snaps
 src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
 src/build.ts       recipe loader, build pipeline, parallel preview workers, manifest/report, check, custom views
-src/cli.ts         terse CLI (quick, build, view, check, inspect, compare, mcp, skill, learn)
+src/cli.ts         terse CLI (quick, build, view, check, inspect, compare, mcp, skill, learn, refs)
+src/refs.ts        key-free reference image fetcher (web image search → /tmp/tideforge-refs/; fetch or curl)
 src/mcp.ts         skill catalog/installer, stdio MCP server, API reference
 src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm run skills:sync)
 src/learn.ts       gated lesson store, eval suite, versioned approve/revert
@@ -178,7 +193,6 @@ scripts/parity-tiny.mjs    Node ↔ tiny parity suite (outputs, commands, worker
 scripts/build-npm.mjs      npm package bundler (dist/npm/cli.js + index.js)
 scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 scripts/sync-textures.mjs  regenerates src/texture-data.ts from texturePattern + encodePng
-scripts/fetch-refs.mjs     key-free reference image fetcher (web image search → /tmp/tideforge-refs/)
 skills/            8 focused agent skills (front door skills/tideforge/SKILL.md), embedded byte-identically in src/skills-data.ts
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
 examples/lantern.ts        small prop with emissive glass, textures and camera presets
@@ -203,7 +217,8 @@ node --test tests/*.test.ts
 npm run skills:sync                         # after editing any skills/<name>/SKILL.md
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
-npm run parity -- --gates                   # 14 Node ↔ tiny parity checks + size/speed gates
+npm run parity -- --gates                   # 15 Node ↔ tiny parity checks + size/speed gates
+git tag v0.1.0 && git push origin v0.1.0    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts quick examples/lantern.ts
@@ -224,4 +239,4 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux/macOS (Windows: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
 - Scope for v0.1.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet.
-- The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI.
+- The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it).
