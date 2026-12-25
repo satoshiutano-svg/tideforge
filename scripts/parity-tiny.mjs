@@ -521,7 +521,7 @@ check("build garden_bench: GLB + manifest byte-identical", () => {
 
 // 8b) Wave 1 example: rig/skin, anchors, shape ops + deformers (export + skinned preview)
 check("build rigged_dummy --preview views: GLB + manifest byte-identical, skinned preview pixel-identical", () => {
-  const args = ["build", "examples/rigged_dummy.ts", "--preview", "views", "--views-size", "512", "--fast", "--out"];
+  const args = ["build", "tests/fixtures/rigged_dummy.ts", "--preview", "views", "--views-size", "512", "--fast", "--out"];
   const nodeOut = path.join(work, "dummy-node");
   const tinyOut = path.join(work, "dummy-tiny");
   const n = runNode([...args, nodeOut]);

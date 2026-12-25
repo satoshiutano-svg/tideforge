@@ -104,7 +104,7 @@ export default defineAsset({
 | `TF042` unused palette key (warn) | use the key on a part or delete it |
 | `TF011` zero-area triangle | remove duplicate/collinear points or reduce bevel |
 | `TF045` textured primitive without UVs | use a built-in primitive or drop `texture` |
-| Toy/plastic look | texture major surfaces, lower saturation, add bevels, seams, secondary forms |
+| Toy/plastic/blockout look | FAIL: fix forms, proportions, details to reference; ugly never ships |
 | Floating/sunk parts | feet on `y = 0`; box centre = `y + height / 2` |
 | Wrong silhouette/colour | fix W : H : D and 3–5 colours first, then biggest part |
 | Anything else | load `tideforge-debug` |
