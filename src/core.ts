@@ -615,6 +615,47 @@ export interface RigSpec {
   pose?: Record<string, Vec3>;
 }
 
+export interface AnimationKey {
+  /** Time in seconds from the start of the clip (0..duration, ascending). */
+  t: number;
+  /** Additive local Euler XYZ delta (radians) for rotation tracks. */
+  rot?: Vec3;
+  /** Additive local translation delta (metres) for translation tracks. */
+  pos?: Vec3;
+}
+
+export interface AnimationTrack {
+  bone: string;
+  path?: "rotation" | "translation";
+  keys: AnimationKey[];
+}
+
+export interface AnimationSpec {
+  name: string;
+  /** Clip length in seconds (> 0). */
+  duration: number;
+  loop?: boolean;
+  tracks: AnimationTrack[];
+}
+
+export interface CompiledAnimationTrack {
+  /** Rig bone index. */
+  bone: number;
+  boneName: string;
+  path: "rotation" | "translation";
+  /** Key times in seconds. */
+  times: Float32Array;
+  /** Quaternions (xyzw) for rotation tracks, translations (xyz) for translation tracks. */
+  values: Float32Array;
+}
+
+export interface CompiledAnimation {
+  name: string;
+  duration: number;
+  loop: boolean;
+  tracks: CompiledAnimationTrack[];
+}
+
 /** true = all rig bones, string[] = allowed bone names, false = no skin. */
 export type SkinSpec = boolean | string[];
 
@@ -687,6 +728,8 @@ export interface AssetSpec {
   views?: Record<string, ViewPreset>;
   /** Optional skeleton for skinned parts. */
   rig?: RigSpec;
+  /** Optional keyframe animation clips (glTF animations; requires a rig). */
+  animations?: AnimationSpec[];
   build: () => SceneChild;
 }
 
@@ -1102,6 +1145,7 @@ export interface CompiledAsset {
   budget: ResolvedBudget;
   rig?: CompiledRig;
   anchors?: CompiledAnchor[];
+  animations?: CompiledAnimation[];
 }
 
 const IDENTITY_TRS: TRS = { t: [0, 0, 0], q: [0, 0, 0, 1], s: [1, 1, 1] };
@@ -1368,6 +1412,67 @@ function resolveSkinBones(skin: SkinSpec | undefined, rig: CompiledRig | null, p
   return rig.bones.map((_, i) => i).filter((i) => allowed.has(i));
 }
 
+function compileAnimations(specs: AnimationSpec[] | undefined, rig: CompiledRig | null): CompiledAnimation[] {
+  if (specs === undefined) return [];
+  if (!Array.isArray(specs)) throw new Error("animations: must be an array of clips");
+  if (specs.length > 0 && !rig) throw new Error("animations: asset needs a rig to animate");
+  const names = new Set<string>();
+  return specs.map((spec, ai) => {
+    const label = `animations[${ai}]`;
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new Error(`${label}: must be an object { name, duration, tracks }`);
+    const name = assertName(spec.name, label);
+    if (names.has(name)) throw new Error(`${label}: duplicate animation name "${name}"`);
+    names.add(name);
+    if (typeof spec.duration !== "number" || !Number.isFinite(spec.duration) || spec.duration <= 0) {
+      throw new Error(`${label}.duration: must be a positive finite number of seconds`);
+    }
+    if (!Array.isArray(spec.tracks) || spec.tracks.length === 0) throw new Error(`${label}.tracks: must be a non-empty array`);
+    const tracks: CompiledAnimationTrack[] = spec.tracks.map((tr, ti) => {
+      const tl = `${label}.tracks[${ti}]`;
+      if (!tr || typeof tr !== "object" || Array.isArray(tr)) throw new Error(`${tl}: must be an object { bone, path?, keys }`);
+      const boneIndex = rig!.bones.findIndex((b) => b.name === tr.bone);
+      if (boneIndex < 0) throw new Error(`${tl}: unknown bone "${String(tr.bone)}"`);
+      const path = tr.path ?? "rotation";
+      if (path !== "rotation" && path !== "translation") throw new Error(`${tl}.path: must be "rotation" or "translation"`);
+      if (!Array.isArray(tr.keys) || tr.keys.length === 0) throw new Error(`${tl}.keys: must be a non-empty array`);
+      const bone = rig!.bones[boneIndex];
+      const stride = path === "rotation" ? 4 : 3;
+      const times = new Float32Array(tr.keys.length);
+      const values = new Float32Array(tr.keys.length * stride);
+      let prev = -Infinity;
+      for (let k = 0; k < tr.keys.length; k++) {
+        const key = tr.keys[k];
+        const kl = `${tl}.keys[${k}]`;
+        if (!key || typeof key !== "object" || Array.isArray(key)) throw new Error(`${kl}: must be an object { t, rot? | pos? }`);
+        if (typeof key.t !== "number" || !Number.isFinite(key.t) || key.t < -1e-9 || key.t > spec.duration + 1e-9) {
+          throw new Error(`${kl}.t: must be within 0..duration`);
+        }
+        if (key.t < prev - 1e-9) throw new Error(`${tl}: keys must be sorted by ascending t`);
+        prev = key.t;
+        times[k] = Math.max(0, key.t);
+        if (path === "rotation") {
+          const d = key.rot;
+          if (!Array.isArray(d) || d.length !== 3 || d.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+            throw new Error(`${kl}.rot: must be three finite Euler delta numbers [x, y, z]`);
+          }
+          const q = quatMultiply(bone.localQuat, quatFromEulerXYZ([d[0] + 0, d[1] + 0, d[2] + 0]));
+          values[k * 4] = q[0]; values[k * 4 + 1] = q[1]; values[k * 4 + 2] = q[2]; values[k * 4 + 3] = q[3];
+        } else {
+          const d = key.pos;
+          if (!Array.isArray(d) || d.length !== 3 || d.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+            throw new Error(`${kl}.pos: must be three finite translation delta numbers [x, y, z]`);
+          }
+          values[k * 3] = bone.localTranslation[0] + d[0];
+          values[k * 3 + 1] = bone.localTranslation[1] + d[1];
+          values[k * 3 + 2] = bone.localTranslation[2] + d[2];
+        }
+      }
+      return { bone: boneIndex, boneName: bone.name, path, times, values };
+    });
+    return { name, duration: spec.duration, loop: spec.loop === true, tracks };
+  });
+}
+
 function computeSkinWeights(
   rig: CompiledRig,
   allowed: number[],
@@ -1511,6 +1616,7 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
   const names = new Set<string>();
   const anchors: CompiledAnchor[] = [];
   const rig = compileRigSpec(spec.rig);
+  const animations = compileAnimations(spec.animations, rig);
   let nodeCount = 0;
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -1650,6 +1756,7 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
     budget,
     ...(rig ? { rig } : {}),
     ...(anchors.length > 0 ? { anchors } : {}),
+    ...(animations.length > 0 ? { animations } : {}),
   };
 }
 

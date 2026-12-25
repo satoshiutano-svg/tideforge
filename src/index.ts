@@ -13,7 +13,7 @@ export {
 export type {
   Vec3, Mat4, Quat, TransformInput, Rgb, ColorInput, TextureKind, MaterialSpec, MaterialRef, Transform,
   MaterialMaps, BakedMaps, MapSize, GroupNode, PartNode, AnchorNode, PartOptions, SceneNode, SceneChild, Budget,
-  AssetSpec, AssetDef, BoneSpec, RigSpec, SkinSpec,
+  AssetSpec, AssetDef, BoneSpec, RigSpec, SkinSpec, AnimationSpec, AnimationTrack, AnimationKey,
   AssetStats, Bounds, CompiledAsset, CompiledNode, CompiledPart, CompiledSkinWeights,
   CompiledBone, CompiledRig, CompiledAnchor, RigSummary, ResolvedMaterial, ResolvedBudget, TRS,
   ViewPreset, ResolvedView,
@@ -51,6 +51,7 @@ export * from "./sdf.ts";
 export * from "./character.ts";
 export * from "./gear.ts";
 export * from "./bake.ts";
+export * from "./rig.ts";
 
 export {
   validateGlbStructure, validateGltfStructure, runChecks, GREMLINS, makeGremlin,

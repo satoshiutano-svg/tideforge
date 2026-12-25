@@ -189,6 +189,12 @@ export interface GltfCamera {
   };
 }
 
+export interface GltfAnimation {
+  name: string;
+  samplers: Array<{ input: number; output: number; interpolation: "LINEAR" }>;
+  channels: Array<{ sampler: number; target: { node: number; path: "rotation" | "translation" } }>;
+}
+
 export interface GltfDocument {
   asset: { version: "2.0"; generator: string };
   scene: 0;
@@ -205,6 +211,7 @@ export interface GltfDocument {
   images?: Array<{ bufferView?: number; mimeType?: string; name?: string }>;
   samplers?: Array<{ magFilter?: number; minFilter?: number; wrapS?: number; wrapT?: number }>;
   extensionsUsed?: string[];
+  animations?: GltfAnimation[];
 }
 
 export interface GlbBuildResult {
@@ -615,8 +622,10 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
   doc.scenes[0].nodes = [rootIndex];
 
   // Rig bones + one shared skin (all rig bones as joints; JOINTS_0 indexes this list).
+  let boneBase = -1;
   if (asset.rig) {
     const base = doc.nodes.length;
+    boneBase = base;
     for (let i = 0; i < asset.rig.bones.length; i++) {
       const bone = asset.rig.bones[i];
       const boneNode: GltfNode = { name: bone.name };
@@ -668,6 +677,42 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
         }
       }
     }
+  }
+
+  // Animation clips: LINEAR samplers over each track's times/values accessors,
+  // targeting the rig bone nodes appended above.
+  if (asset.animations && asset.animations.length > 0) {
+    if (boneBase < 0) throw new Error("internal error: animations need rig bone nodes");
+    doc.animations = asset.animations.map((anim) => {
+      const samplers: GltfAnimation["samplers"] = [];
+      const channels: GltfAnimation["channels"] = [];
+      for (const tr of anim.tracks) {
+        const tSpan = w.push(new Uint8Array(tr.times.buffer, tr.times.byteOffset, tr.times.byteLength));
+        const tView = doc.bufferViews.length;
+        doc.bufferViews.push({ buffer: 0, ...tSpan });
+        let tMin = Infinity, tMax = -Infinity;
+        for (let i = 0; i < tr.times.length; i++) {
+          if (tr.times[i] < tMin) tMin = tr.times[i];
+          if (tr.times[i] > tMax) tMax = tr.times[i];
+        }
+        const tAcc = doc.accessors.length;
+        doc.accessors.push({ bufferView: tView, componentType: COMPONENT_FLOAT, count: tr.times.length, type: "SCALAR", min: [tMin], max: [tMax] });
+        const vSpan = w.push(new Uint8Array(tr.values.buffer, tr.values.byteOffset, tr.values.byteLength));
+        const vView = doc.bufferViews.length;
+        doc.bufferViews.push({ buffer: 0, ...vSpan });
+        const vAcc = doc.accessors.length;
+        doc.accessors.push({
+          bufferView: vView,
+          componentType: COMPONENT_FLOAT,
+          count: tr.times.length,
+          type: tr.path === "rotation" ? "VEC4" : "VEC3",
+        });
+        const samplerIndex = samplers.length;
+        samplers.push({ input: tAcc, output: vAcc, interpolation: "LINEAR" });
+        channels.push({ sampler: samplerIndex, target: { node: boneBase + tr.bone, path: tr.path } });
+      }
+      return { name: anim.name, samplers, channels };
+    });
   }
 
   // Recipe camera presets -> glTF cameras + scene nodes (viewable in any glTF viewer).
