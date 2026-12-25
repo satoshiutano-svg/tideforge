@@ -244,3 +244,13 @@ test("example recipes and sloop recipe load and pass checks", async () => {
     assert.equal(res.summary.errors, 0, `${rel} has errors: ${res.gremlins.filter((g) => g.severity === "error").map((g) => g.code).join(",")}`);
   }
 });
+
+test("hero lantern model stays detailed, budgeted and warning-free", async () => {
+  const res = await checkRecipe(path.join(ROOT, "examples/lantern.ts"));
+  assert.equal(res.checksOk, true, JSON.stringify(res.checks));
+  assert.equal(res.summary.errors, 0);
+  assert.equal(res.summary.warnings, 0);
+  assert.ok(res.stats.parts >= 30, `expected >=30 parts, got ${res.stats.parts}`);
+  assert.ok(res.stats.triangles >= 15000, `expected >=15000 triangles, got ${res.stats.triangles}`);
+  assert.ok(res.stats.materials >= 5, `expected >=5 materials, got ${res.stats.materials}`);
+});

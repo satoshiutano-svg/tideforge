@@ -19,8 +19,8 @@ Renders from Tideforge's own CPU renderer. Every asset below comes from one Type
 ## Storm lantern — `examples/lantern.ts`
 
 <p align="center">
-  <img src="media/lantern.png" width="420" alt="Brass and oak storm lantern render">
-  <br><sub><code>lantern.png</code> — lit storm lantern with emissive glass, brass and oak textures</sub>
+  <img src="media/lantern.png" width="420" alt="Brass and iron storm lantern render with wire guard cage and glowing globe">
+  <br><sub><code>lantern.png</code> — hero storm lantern: turned brass fount, wire guard cage, louvered vent hood, amber globe and leather-wrapped bail handle</sub>
 </p>
 
 ## Sloop hull — `recipes/sloop_hull.ts`

@@ -215,7 +215,7 @@ scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 scripts/sync-textures.mjs  regenerates src/texture-data.ts from texturePattern + encodePng
 skills/            8 focused agent skills (front door skills/tideforge/SKILL.md), embedded byte-identically in src/skills-data.ts
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
-examples/lantern.ts        small prop with emissive glass, textures and camera presets
+examples/lantern.ts        hero storm lantern prop with PBR maps, wire cage, louvered vent hood and camera presets
 examples/garden_bench.ts   furniture with merged slats + iron frame
 examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass canopy, merged wheels
 docs/CLI.md        this file
