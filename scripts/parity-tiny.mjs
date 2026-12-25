@@ -341,15 +341,21 @@ function sameManifest(dirA, dirB, glbName) {
   const mb = JSON.parse(b.toString("utf8"));
   for (const [m, dir, side] of [[ma, dirA, "node"], [mb, dirB, "tiny"]]) {
     if (!glbName) { delete m.sha256; continue; }
+    const glbPath = path.join(dir, glbName);
     if (typeof m.sha256 === "string") {
-      const actual = createHash("sha256").update(fs.readFileSync(path.join(dir, glbName))).digest("hex");
+      const actual = createHash("sha256").update(fs.readFileSync(glbPath)).digest("hex");
       if (m.sha256 !== actual) throw new Error(`${side} manifest sha256 does not match its ${glbName}`);
       m.sha256 = "<glb-sha256>";
+    }
+    if (typeof m.bytes === "number") {
+      const actualBytes = fs.statSync(glbPath).size;
+      if (m.bytes !== actualBytes) throw new Error(`${side} manifest bytes ${m.bytes} does not match its ${glbName} (${actualBytes})`);
+      m.bytes = 0;
     }
   }
   const d = jsonDiff(ma, mb, "manifest.json");
   if (d) throw new Error(d);
-  return "manifest.json tolerant match (sha256 tracks its own GLB)";
+  return "manifest.json tolerant match (sha256/bytes track its own GLB)";
 }
 
 function pngRaw(buf) {
