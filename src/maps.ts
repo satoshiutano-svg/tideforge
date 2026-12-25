@@ -396,4 +396,27 @@ export function pngInfo(bytes: Uint8Array): { width: number; height: number; val
   return { width: u32(16), height: u32(20), valid: bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52 };
 }
 
+/** Encode raw RGBA pixels as a deterministic PNG with the pure-JS encoder. */
+export function encodeRgbaPng(width: number, height: number, rgba: Uint8Array): Uint8Array {
+  if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0 || !rgba || rgba.length !== width * height * 4) {
+    throw new Error("encodeRgbaPng: expected width*height*4 RGBA bytes");
+  }
+  const stride = width * 4 + 1;
+  const raw = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * stride] = 0;
+    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), y * stride + 1);
+  }
+  const idat = deflateFixed(raw);
+  const ihdr = new Uint8Array(13);
+  ihdr[0] = (width >>> 24) & 0xff; ihdr[1] = (width >>> 16) & 0xff; ihdr[2] = (width >>> 8) & 0xff; ihdr[3] = width & 0xff;
+  ihdr[4] = (height >>> 24) & 0xff; ihdr[5] = (height >>> 16) & 0xff; ihdr[6] = (height >>> 8) & 0xff; ihdr[7] = height & 0xff;
+  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const out: number[] = [137, 80, 78, 71, 13, 10, 26, 10];
+  pngChunk(out, "IHDR", ihdr);
+  pngChunk(out, "IDAT", idat);
+  pngChunk(out, "IEND", new Uint8Array(0));
+  return new Uint8Array(out);
+}
+
 export { MAP_SIZES };

@@ -70,12 +70,9 @@ for (let i = 0; i < 256; i++) {
 }
 
 const mapTexCache = new Map<string, MapTex>();
+const bakedTexCache = new WeakMap<Uint8Array, MapTex>();
 
-function getMapTex(kind: TextureKind, channel: "albedo" | "normal" | "orm", size: number): MapTex {
-  const key = `${kind}:${channel}:${size}`;
-  const hit = mapTexCache.get(key);
-  if (hit) return hit;
-  const pixels = getMapData(kind, channel, size as 256 | 512 | 1024 | 2048);
+function buildMapTex(pixels: Uint8Array, channel: "albedo" | "normal" | "orm", size: number): MapTex {
   const baseData = new Float32Array(size * size * 3);
   for (let i = 0; i < size * size; i++) {
     const o = i * 4;
@@ -115,8 +112,23 @@ function getMapTex(kind: TextureKind, channel: "albedo" | "normal" | "orm", size
     prev = next;
     curSize = ns;
   }
-  const tex = { size, levels };
+  return { size, levels };
+}
+
+function getMapTex(kind: TextureKind, channel: "albedo" | "normal" | "orm", size: number): MapTex {
+  const key = `${kind}:${channel}:${size}`;
+  const hit = mapTexCache.get(key);
+  if (hit) return hit;
+  const tex = buildMapTex(getMapData(kind, channel, size as 256 | 512 | 1024 | 2048), channel, size);
   mapTexCache.set(key, tex);
+  return tex;
+}
+
+function BakedMapTex(rgba: Uint8Array, channel: "albedo" | "normal" | "orm", size: number): MapTex {
+  const hit = bakedTexCache.get(rgba);
+  if (hit && hit.size === size) return hit;
+  const tex = buildMapTex(rgba, channel, size);
+  bakedTexCache.set(rgba, tex);
   return tex;
 }
 
@@ -209,11 +221,11 @@ function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
     eg: e ? e[1] * m.emissiveStrength : 0,
     eb: e ? e[2] * m.emissiveStrength : 0,
     tex: m.texture,
-    albedoMap: m.maps.albedo ? getMapTex(m.maps.albedo, "albedo", m.mapSize) : null,
-    normalMap: m.maps.normal ? getMapTex(m.maps.normal, "normal", m.mapSize) : null,
-    ormMap: m.maps.orm ? getMapTex(m.maps.orm, "orm", m.mapSize) : null,
-    mapSize: m.mapSize,
-    normalScale: m.maps.normalScale,
+    albedoMap: m.baked.albedo ? BakedMapTex(m.baked.albedo, "albedo", m.baked.size) : m.maps.albedo ? getMapTex(m.maps.albedo, "albedo", m.mapSize) : null,
+    normalMap: m.baked.normal ? BakedMapTex(m.baked.normal, "normal", m.baked.size) : m.maps.normal ? getMapTex(m.maps.normal, "normal", m.mapSize) : null,
+    ormMap: m.baked.orm ? BakedMapTex(m.baked.orm, "orm", m.baked.size) : m.maps.orm ? getMapTex(m.maps.orm, "orm", m.mapSize) : null,
+    mapSize: m.baked.albedo || m.baked.normal || m.baked.orm ? m.baked.size : m.mapSize,
+    normalScale: m.baked.normal ? 1 : m.maps.normalScale,
   };
 }
 
@@ -289,7 +301,14 @@ export function prepareScene(asset: CompiledAsset): PreparedScene {
     const boneWorld = computeBoneWorldMatrices(rig);
     skinMatrices = boneWorld.map((m, i) => mat4Multiply(m, rig.bones[i].inverseBindMatrix));
   }
-  const parts: RenderPart[] = asset.parts.map((p) => {
+  // LODs and collision proxies stay in the GLB but never render in previews:
+  // any part under a group named "lods"/"lod"/"collision" or named *_lodN / col_*.
+  const previewParts = asset.parts.filter((p) => {
+    const segs = p.path.split("/");
+    for (const seg of segs) if (/^(lods?|collision)$/i.test(seg)) return false;
+    return !/(_lod\d+$|^col_)/i.test(p.name);
+  });
+  const parts: RenderPart[] = previewParts.map((p) => {
     const src = p.geometry;
     const vCount = src.positions.length / 3;
     const positions = new Float32Array(src.positions.length);

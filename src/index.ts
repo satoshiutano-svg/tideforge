@@ -12,7 +12,7 @@ export {
 } from "./core.ts";
 export type {
   Vec3, Mat4, Quat, TransformInput, Rgb, ColorInput, TextureKind, MaterialSpec, MaterialRef, Transform,
-  MaterialMaps, MapSize, GroupNode, PartNode, AnchorNode, PartOptions, SceneNode, SceneChild, Budget,
+  MaterialMaps, BakedMaps, MapSize, GroupNode, PartNode, AnchorNode, PartOptions, SceneNode, SceneChild, Budget,
   AssetSpec, AssetDef, BoneSpec, RigSpec, SkinSpec,
   AssetStats, Bounds, CompiledAsset, CompiledNode, CompiledPart, CompiledSkinWeights,
   CompiledBone, CompiledRig, CompiledAnchor, RigSummary, ResolvedMaterial, ResolvedBudget, TRS,
@@ -40,7 +40,7 @@ export type {
   RawPrimitive, RawMaterial, RawRigInfo, LoadedScene, BakedPart, TextureSummary, TextureImageInfo,
 } from "./formats.ts";
 
-export { getMapData, getMapPng, pngInfo } from "./maps.ts";
+export { getMapData, getMapPng, encodeRgbaPng, pngInfo } from "./maps.ts";
 export type { MapChannel } from "./maps.ts";
 export { MATERIAL_PRESETS, MATERIAL_PRESET_NAMES, materialPreset } from "./materials.ts";
 export type { MaterialPresetName } from "./materials.ts";
@@ -50,6 +50,7 @@ export * from "./kits.ts";
 export * from "./sdf.ts";
 export * from "./character.ts";
 export * from "./gear.ts";
+export * from "./bake.ts";
 
 export {
   validateGlbStructure, validateGltfStructure, runChecks, GREMLINS, makeGremlin,

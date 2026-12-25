@@ -404,6 +404,14 @@ export const MAP_SIZES = [256, 512, 1024, 2048] as const;
 export type MapSize = (typeof MAP_SIZES)[number];
 export const DEFAULT_MAP_SIZE: MapSize = 256;
 
+/** Baked texture maps: raw RGBA pixels (size*size*4), sRGB albedo, OpenGL +Y normal, glTF ORM. */
+export interface BakedMaps {
+  size: MapSize;
+  albedo?: Uint8Array;
+  normal?: Uint8Array;
+  orm?: Uint8Array;
+}
+
 export interface MaterialSpec {
   /** sRGB colour: "#rrggbb" or [r, g, b] in 0-255. */
   color: ColorInput;
@@ -421,6 +429,8 @@ export interface MaterialSpec {
   texture?: TextureKind;
   /** Procedural PBR maps: albedo / normal / ORM generated at mapSize. */
   maps?: MaterialMaps;
+  /** Baked object-space-to-UV maps from bakeMaps(); override procedural maps in GLB/OBJ/preview. */
+  baked?: BakedMaps;
   /** Generated map resolution, default 256 (256|512|1024|2048). */
   mapSize?: MapSize;
 }
@@ -780,6 +790,7 @@ export interface ResolvedMaterial {
   texture: TextureKind | null;
   maps: { albedo: TextureKind | null; normal: TextureKind | null; orm: TextureKind | null; normalScale: number };
   mapSize: MapSize;
+  baked: { size: MapSize; albedo: Uint8Array | null; normal: Uint8Array | null; orm: Uint8Array | null };
 }
 
 export function resolveMaterialSpec(label: string, spec: MaterialSpec): ResolvedMaterial {
@@ -828,6 +839,23 @@ export function resolveMaterialSpec(label: string, spec: MaterialSpec): Resolved
     }
     mapSize = spec.mapSize;
   }
+  let baked = { size: MAP_SIZES[0] as MapSize, albedo: null as Uint8Array | null, normal: null as Uint8Array | null, orm: null as Uint8Array | null };
+  if (spec.baked !== undefined) {
+    const b = spec.baked as BakedMaps;
+    if (!b || typeof b !== "object" || Array.isArray(b)) throw new Error(`${label}: baked must be an object { size, albedo?, normal?, orm? }`);
+    if (!MAP_SIZES.includes(b.size)) throw new Error(`${label}: baked.size must be one of ${MAP_SIZES.join(", ")}`);
+    const need = b.size * b.size * 4;
+    const pick = (v: unknown, field: string): Uint8Array | null => {
+      if (v === undefined || v === null) return null;
+      const bytes = v as Uint8Array;
+      if (typeof bytes !== "object" || typeof (bytes as { length?: unknown }).length !== "number" || bytes.length !== need) {
+        throw new Error(`${label}: baked.${field} must be ${need} RGBA bytes (${b.size}x${b.size}x4)`);
+      }
+      return bytes;
+    };
+    baked = { size: b.size, albedo: pick(b.albedo, "albedo"), normal: pick(b.normal, "normal"), orm: pick(b.orm, "orm") };
+    if (!baked.albedo && !baked.normal && !baked.orm) throw new Error(`${label}: baked needs at least one of albedo/normal/orm`);
+  }
   let emissiveHex: string | null = null;
   let emissiveLinear: Rgb | null = null;
   let emissiveStrength = 0;
@@ -852,7 +880,18 @@ export function resolveMaterialSpec(label: string, spec: MaterialSpec): Resolved
     texture,
     maps,
     mapSize,
+    baked,
   };
+}
+
+function hashBytes(bytes: Uint8Array | null): number {
+  if (!bytes) return 0;
+  let h = 2166136261;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
 }
 
 function materialSignature(m: ResolvedMaterial): string {
@@ -870,6 +909,10 @@ function materialSignature(m: ResolvedMaterial): string {
     m.maps.orm,
     m.maps.normalScale,
     m.mapSize,
+    m.baked.size,
+    hashBytes(m.baked.albedo),
+    hashBytes(m.baked.normal),
+    hashBytes(m.baked.orm),
   ]);
 }
 

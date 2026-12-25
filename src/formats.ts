@@ -28,7 +28,7 @@ import {
 } from "./core.ts";
 import { TEXTURE_PNG_BASE64 } from "./texture-data.ts";
 import { computeTangents, ensureGeometryUv } from "./geometry.ts";
-import { getMapPng, type MapChannel } from "./maps.ts";
+import { encodeRgbaPng, getMapPng, type MapChannel } from "./maps.ts";
 
 export const GENERATOR = "tideforge 0.3.0";
 
@@ -85,7 +85,7 @@ export interface GltfMaterial {
 export interface TextureImageInfo {
   name: string;
   role: string;
-  kind: TextureKind;
+  kind: TextureKind | "baked";
   size: number;
   width: number;
   height: number;
@@ -124,6 +124,24 @@ export function textureSummary(asset: CompiledAsset): TextureSummary {
     if (m.maps.orm) add(m.maps.orm, "orm", m.mapSize);
     if (!m.maps.albedo && m.texture) add(m.texture, "legacy", 128);
     void hasMaps;
+  }
+  for (const m of asset.materials) {
+    const b = m.baked;
+    const entries: Array<[MapChannel, Uint8Array | null]> = [["albedo", b.albedo], ["normal", b.normal], ["orm", b.orm]];
+    for (const [channel, rgba] of entries) {
+      if (!rgba) continue;
+      const key = `baked:${m.name}:${channel}:${b.size}`;
+      if (seen.has(key)) continue;
+      seen.set(key, {
+        name: `baked_${m.name}_${channel}`,
+        role: `baked-${channel}`,
+        kind: "baked",
+        size: b.size,
+        width: b.size,
+        height: b.size,
+        bytes: encodeRgbaPng(b.size, b.size, rgba).byteLength,
+      });
+    }
   }
   const images = [...seen.values()];
   let bytes = 0;
@@ -236,7 +254,9 @@ function normalizeDir(v: [number, number, number]): [number, number, number] {
 
 type EnsureTexture = (kind: TextureKind, channel: MapChannel | "legacy", size: MapSize) => number;
 
-function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, ensureTexture?: EnsureTexture): GltfMaterial {
+type EnsureBaked = (matName: string, channel: MapChannel, rgba: Uint8Array, size: number) => number;
+
+function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, ensureTexture?: EnsureTexture, ensureBaked?: EnsureBaked): GltfMaterial {
   const pbr: GltfMaterial["pbrMetallicRoughness"] = {
     baseColorFactor: [
       cleanZero(m.linear[0]),
@@ -247,13 +267,24 @@ function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, ensure
     metallicFactor: cleanZero(m.metallic),
     roughnessFactor: cleanZero(m.roughness),
   };
+  const baked = m.baked;
+  const bakedAlbedo = ensureBaked && baked.albedo ? ensureBaked(m.name, "albedo", baked.albedo, baked.size) : undefined;
+  const bakedNormal = ensureBaked && baked.normal ? ensureBaked(m.name, "normal", baked.normal, baked.size) : undefined;
+  const bakedOrm = ensureBaked && baked.orm ? ensureBaked(m.name, "orm", baked.orm, baked.size) : undefined;
   if (ensureTexture) {
-    if (m.maps.albedo) {
+    if (bakedAlbedo !== undefined) {
+      pbr.baseColorTexture = { index: bakedAlbedo };
+      pbr.baseColorFactor = [1, 1, 1, cleanZero(m.alpha)];
+    } else if (m.maps.albedo) {
       pbr.baseColorTexture = { index: ensureTexture(m.maps.albedo, "albedo", m.mapSize) };
     } else if (m.texture) {
       pbr.baseColorTexture = { index: ensureTexture(m.texture, "legacy", m.mapSize) };
     }
-    if (m.maps.orm) {
+    if (bakedOrm !== undefined) {
+      pbr.metallicRoughnessTexture = { index: bakedOrm };
+      pbr.metallicFactor = 1;
+      pbr.roughnessFactor = 1;
+    } else if (m.maps.orm) {
       const orm = ensureTexture(m.maps.orm, "orm", m.mapSize);
       pbr.metallicRoughnessTexture = { index: orm };
       // ORM drives roughness/metallic directly; keep factors neutral.
@@ -262,12 +293,20 @@ function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, ensure
     }
   }
   const out: GltfMaterial = { name: m.name, pbrMetallicRoughness: pbr };
-  if (ensureTexture && m.maps.normal) {
-    const idx = ensureTexture(m.maps.normal, "normal", m.mapSize);
-    out.normalTexture = m.maps.normalScale !== 1 ? { index: idx, scale: cleanZero(m.maps.normalScale) } : { index: idx };
+  if (ensureTexture) {
+    if (bakedNormal !== undefined) {
+      out.normalTexture = { index: bakedNormal };
+    } else if (m.maps.normal) {
+      const idx = ensureTexture(m.maps.normal, "normal", m.mapSize);
+      out.normalTexture = m.maps.normalScale !== 1 ? { index: idx, scale: cleanZero(m.maps.normalScale) } : { index: idx };
+    }
   }
-  if (ensureTexture && m.maps.orm) {
-    out.occlusionTexture = { index: pbr.metallicRoughnessTexture!.index };
+  if (ensureTexture) {
+    if (bakedOrm !== undefined) {
+      out.occlusionTexture = { index: bakedOrm };
+    } else if (m.maps.orm) {
+      out.occlusionTexture = { index: pbr.metallicRoughnessTexture!.index };
+    }
   }
   if (m.emissiveLinear) {
     const e = m.emissiveLinear;
@@ -514,13 +553,7 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
   const extensionsUsed = new Set<string>();
   let doc!: GltfDocument;
   const textureIndexMap = new Map<string, number>();
-  const ensureTexture: EnsureTexture = (kind, channel, size) => {
-    const legacy = channel === "legacy";
-    const key = legacy ? `legacy:${kind}` : `${kind}:${channel}:${size}`;
-    const existing = textureIndexMap.get(key);
-    if (existing !== undefined) return existing;
-    const png = legacy ? texturePng(kind) : getMapPng(kind, channel, size);
-    const name = legacy ? `procedural_${kind}` : `procedural_${kind}_${channel}_${size}`;
+  const registerTexture = (key: string, name: string, png: Uint8Array): number => {
     const span = w.push(png);
     const viewIdx = doc.bufferViews.length;
     doc.bufferViews.push({ buffer: 0, ...span });
@@ -534,6 +567,21 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
     textureIndexMap.set(key, texIdx);
     return texIdx;
   };
+  const ensureTexture: EnsureTexture = (kind, channel, size) => {
+    const legacy = channel === "legacy";
+    const key = legacy ? `legacy:${kind}` : `${kind}:${channel}:${size}`;
+    const existing = textureIndexMap.get(key);
+    if (existing !== undefined) return existing;
+    const png = legacy ? texturePng(kind) : getMapPng(kind, channel, size);
+    const name = legacy ? `procedural_${kind}` : `procedural_${kind}_${channel}_${size}`;
+    return registerTexture(key, name, png);
+  };
+  const ensureBaked: EnsureBaked = (matName, channel, rgba, size) => {
+    const key = `baked:${matName}:${channel}:${size}`;
+    const existing = textureIndexMap.get(key);
+    if (existing !== undefined) return existing;
+    return registerTexture(key, `baked_${matName}_${channel}`, encodeRgbaPng(size, size, rgba));
+  };
 
   doc = {
     asset: { version: "2.0", generator: GENERATOR },
@@ -546,12 +594,12 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
     bufferViews: [],
     buffers: [{ byteLength: 0 }],
   };
-  doc.materials = asset.materials.map((m) => materialToGltf(m, extensionsUsed, ensureTexture));
+  doc.materials = asset.materials.map((m) => materialToGltf(m, extensionsUsed, ensureTexture, ensureBaked));
 
   // Meshes are emitted in part order, so mesh index == part index.
   for (const part of asset.parts) {
     const mat = asset.materials[part.material];
-    addPartMesh(part, w, doc, mat?.maps.normal != null);
+    addPartMesh(part, w, doc, mat?.maps.normal != null || mat?.baked.normal != null);
   }
 
   const emitNode = (node: CompiledNode): number => {
@@ -804,10 +852,10 @@ export function exportMtl(asset: CompiledAsset): string {
     lines.push(`Pm ${fmtNum(m.metallic, 4)}`);
     lines.push(`d ${fmtNum(m.alpha, 4)}`);
     if (em) lines.push(`Ke ${fmtNum(em[0], 4)} ${fmtNum(em[1], 4)} ${fmtNum(em[2], 4)}`);
-    if (m.maps.albedo) lines.push(`map_Kd ${mtlTextureName(asset.name, m.name, "albedo")}`);
+    if (m.baked.albedo || m.maps.albedo) lines.push(`map_Kd ${mtlTextureName(asset.name, m.name, "albedo")}`);
     else if (m.texture) lines.push(`map_Kd ${mtlTextureName(asset.name, m.name, "albedo")}`);
-    if (m.maps.normal) lines.push(`norm ${mtlTextureName(asset.name, m.name, "normal")}`);
-    if (m.maps.orm) lines.push(`map_Pr ${mtlTextureName(asset.name, m.name, "orm")}`);
+    if (m.baked.normal || m.maps.normal) lines.push(`norm ${mtlTextureName(asset.name, m.name, "normal")}`);
+    if (m.baked.orm || m.maps.orm) lines.push(`map_Pr ${mtlTextureName(asset.name, m.name, "orm")}`);
     lines.push("illum 2");
   }
   return lines.join("\n") + "\n";
@@ -831,10 +879,20 @@ export function objSidecarTextures(asset: CompiledAsset): Array<{ file: string; 
         bytes: legacy ? texturePng(kind) : getMapPng(kind, channel, m.mapSize),
       });
     };
-    if (m.maps.albedo) add(m.maps.albedo, "albedo", false);
+    const addBaked = (channel: MapChannel, rgba: Uint8Array | null): void => {
+      if (!rgba) return;
+      const file = mtlTextureName(asset.name, m.name, channel);
+      if (seen.has(file)) return;
+      seen.add(file);
+      out.push({ file, bytes: encodeRgbaPng(m.baked.size, m.baked.size, rgba) });
+    };
+    if (m.baked.albedo) addBaked("albedo", m.baked.albedo);
+    else if (m.maps.albedo) add(m.maps.albedo, "albedo", false);
     else if (m.texture) add(m.texture, "albedo", true);
-    if (m.maps.normal) add(m.maps.normal, "normal", false);
-    if (m.maps.orm) add(m.maps.orm, "orm", false);
+    if (m.baked.normal) addBaked("normal", m.baked.normal);
+    else if (m.maps.normal) add(m.maps.normal, "normal", false);
+    if (m.baked.orm) addBaked("orm", m.baked.orm);
+    else if (m.maps.orm) add(m.maps.orm, "orm", false);
   }
   return out;
 }
