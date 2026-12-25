@@ -10,6 +10,7 @@ import {
 } from "../src/learn.ts";
 import { SKILLS, SKILL_NAMES, SKILL_MD, installSkills, skillCatalog, skillInstallTargets } from "../src/mcp.ts";
 import { checkRecipe } from "../src/build.ts";
+import { TEMPLATE_NAMES } from "../src/templates.ts";
 import {
   defaultRefsRoot,
   parseSearchPage,
@@ -92,13 +93,38 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
     .sort();
   assert.deepEqual(skillDirs, [...SKILL_NAMES].sort());
 
+  // Workflow efficiency is enforced as code: the front door must stay one-load small
+  // and the helpers must remain optional, compact references.
+  const lineBudgets: Record<string, number> = {
+    tideforge: 130,
+    "tideforge-recipe": 112,
+    "tideforge-materials": 78,
+    "tideforge-look": 66,
+    "tideforge-debug": 68,
+    "tideforge-reference": 56,
+    "tideforge-workflow": 50,
+    "tideforge-mcp": 64,
+  };
+  const byteBudgets: Record<string, number> = {
+    tideforge: 10_600,
+    "tideforge-recipe": 8_800,
+    "tideforge-materials": 4_700,
+    "tideforge-look": 4_850,
+    "tideforge-debug": 5_000,
+    "tideforge-reference": 3_800,
+    "tideforge-workflow": 3_000,
+    "tideforge-mcp": 3_300,
+  };
+  let totalSkillBytes = 0;
   for (const name of SKILL_NAMES) {
     const file = fs.readFileSync(path.join(ROOT, "skills", name, "SKILL.md"), "utf8");
     assert.equal(file, SKILLS[name].content, `${name}: skills/<name>/SKILL.md drifted from src/skills-data.ts — run npm run skills:sync`);
     assert.match(file, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`), `${name}: frontmatter name must equal folder`);
     const lines = file.replace(/\n$/, "").split("\n").length;
-    const max = name === "tideforge-recipe" ? 130 : name === "tideforge" ? 110 : 80;
-    assert.ok(lines <= max, `${name}: ${lines} lines exceeds budget ${max}`);
+    const bytes = Buffer.byteLength(file);
+    totalSkillBytes += bytes;
+    assert.ok(lines <= lineBudgets[name], `${name}: ${lines} lines exceeds budget ${lineBudgets[name]}`);
+    assert.ok(bytes <= byteBudgets[name], `${name}: ${bytes} bytes exceeds budget ${byteBudgets[name]}`);
     // Skills are binary-first: commands are `./tideforge <cmd>`; source clone fallback is only noted in prose.
     assert.doesNotMatch(
       file,
@@ -106,9 +132,10 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
       `${name}: use \`./tideforge <cmd>\`; mention \`node src/cli.ts\` only as a fallback`,
     );
   }
+  assert.ok(totalSkillBytes <= 43_200, `all skills: ${totalSkillBytes} bytes exceeds total budget 43200`);
 
   // Every command a skill tells the agent to run must be a real CLI subcommand.
-  const allowedCmds = new Set(["quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn", "refs"]);
+  const allowedCmds = new Set(["new", "quick", "build", "view", "check", "inspect", "compare", "mcp", "skill", "learn", "refs"]);
   const seenCmds = new Set<string>();
   for (const name of SKILL_NAMES) {
     for (const m of SKILLS[name].content.matchAll(/\.\/tideforge ([a-z][a-z-]*)/g)) {
@@ -123,8 +150,10 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
   const front = SKILLS.tideforge.content;
   assert.equal(SKILL_MD, front);
   for (const name of SKILL_NAMES) assert.ok(front.includes(name), `front door must mention ${name}`);
+  assert.match(front, /\.\/tideforge new/);
   assert.match(front, /\.\/tideforge quick/);
   assert.match(front, /export default defineAsset\(/);
+  assert.match(front, /realism\/detail pass/);
   assert.match(front, /\.\/tideforge mcp/);
   assert.match(front, /\.\/tideforge learn/);
   assert.match(front, /Primitive chooser/);
@@ -323,10 +352,76 @@ test("CLI skill: list, print one, install via --home, unknown exits 2", () => {
   }
 });
 
-test("CLI new is removed: unknown command exits 2", () => {
-  const res = runCli(["new", "x1"]);
-  assert.equal(res.status, 2);
-  assert.match(res.stderr, /unknown command "new"/);
+test("CLI new: lists templates, scaffolds textured recipes, refuses overwrite and supports --quick", async () => {
+  const dir = tempDir("new");
+  try {
+    const list = runCli(["new"]);
+    assert.equal(list.status, 0, list.stderr);
+    const listed = list.stdout.trim().split("\n");
+    assert.equal(listed.length, 1 + TEMPLATE_NAMES.length);
+    for (const name of TEMPLATE_NAMES) assert.match(list.stdout, new RegExp(`^${name}\\s+`, "m"));
+    const catalog = runCli(["new", "--json"]);
+    assert.equal(catalog.status, 0, catalog.stderr);
+    assert.deepEqual(JSON.parse(catalog.stdout.trim()).map((t: any) => t.name), TEMPLATE_NAMES);
+
+    for (const tpl of TEMPLATE_NAMES) {
+      const name = `test_${tpl}`;
+      const made = runCli(["new", tpl, name, "--out", dir]);
+      assert.equal(made.status, 0, made.stderr);
+      assert.match(made.stdout, /^new .*\.ts \(.+ template\).*next: .*quick /);
+      const file = path.join(dir, `${name}.ts`);
+      const src = fs.readFileSync(file, "utf8");
+      assert.match(src, new RegExp(`name: "${name}"`));
+      assert.match(src, new RegExp(`REFERENCE ${name} \\(assumed: true\\)`));
+      assert.match(src, /views: \{/);
+      assert.ok((src.match(/texture: "/g) ?? []).length >= 3, `${tpl}: major surfaces must be textured`);
+      const chk = await checkRecipe(file);
+      assert.equal(chk.summary.errors, 0, `${tpl}: ${JSON.stringify(chk.gremlins)}`);
+      assert.equal(chk.checksOk, true, `${tpl}: failed a check`);
+      assert.ok(chk.stats.parts >= 10 && chk.stats.triangles >= 500, `${tpl}: template is too bare`);
+    }
+
+    const again = runCli(["new", "crate", "test_crate", "--out", dir]);
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /recipe already exists/);
+    assert.equal(runCli(["new", "nope", "thing", "--out", dir]).status, 2);
+    assert.match(runCli(["new", "crate", "Thing", "--out", dir]).stderr, /lowercase letters/);
+
+    const json = runCli(["new", "lantern", "json_lantern", "--out", dir, "--json"]);
+    assert.equal(json.status, 0, json.stderr);
+    const payload = JSON.parse(json.stdout.trim());
+    assert.equal(payload.ok, true);
+    assert.equal(payload.template, "lantern");
+    assert.ok(fs.existsSync(payload.file));
+
+    // One-command fast path from a workspace folder: scaffold + quick + 1024px views.png.
+    const ws = path.join(dir, "ws");
+    fs.mkdirSync(ws);
+    const quick = runCli(["new", "crate", "quick_chest", "--out", "recipes", "--quick"], { cwd: ws });
+    assert.equal(quick.status, 0, quick.stdout + quick.stderr);
+    const qLines = quick.stdout.trim().split("\n");
+    assert.equal(qLines.length, 4, quick.stdout);
+    assert.match(qLines[0], /^new recipes\/quick_chest\.ts \(crate template\)/);
+    assert.match(qLines[1], /^ok quick_chest /);
+    const outDir = path.join(ws, "out", "quick_chest");
+    assert.ok(fs.existsSync(path.join(outDir, "quick_chest.glb")));
+    const png = fs.readFileSync(path.join(outDir, "views.png"));
+    assert.equal(png.readUInt32BE(16), 1024);
+    assert.equal(png.readUInt32BE(20), 1024);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow audit script passes skill, template and fast-path budgets", () => {
+  const res = spawnSync(NODE, [path.join(ROOT, "scripts", "audit-workflow.mjs")], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.equal(res.status, 0, (res.stdout ?? "") + (res.stderr ?? ""));
+  assert.match(res.stdout, /PASS front-door skill fits one-load budget/);
+  assert.match(res.stdout, /PASS workflow audit/);
 });
 
 test("CLI quick: check + GLB + fast 1K views + inspect, json/quiet, failure and usage exits", () => {
@@ -415,18 +510,22 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
       { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "tideforge_lessons", arguments: { action: "list" } } },
       { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "tideforge_check", arguments: { recipe: "examples/lantern.ts" } } },
       { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "tideforge_view", arguments: { recipe: "examples/lantern.ts", azimuth: "-35,55", elevation: 19, size: 64, fast: true, out: viewOut } } },
+      { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "tideforge_new", arguments: { template: "lantern", name: "mcp_lantern", out: path.join(home, "mcp-recipes") } } },
     ];
     const input = messages.map((m) => JSON.stringify(m)).join("\n") + "\n";
     const proc = runCli(["mcp"], { input, env: { TIDEFORGE_HOME: home } });
     assert.equal(proc.status, 0, proc.stderr);
     const lines = proc.stdout.trim().split("\n").map((l) => JSON.parse(l));
-    assert.equal(lines.length, 6, "notification must not produce a response");
+    assert.equal(lines.length, 7, "notification must not produce a response");
     assert.equal(lines[0].id, 1);
     assert.equal(lines[0].result.serverInfo.name, "tideforge");
+    assert.equal(lines[0].result.serverInfo.version, "0.1.2");
     const toolNames = lines[1].result.tools.map((t: any) => t.name);
+    assert.ok(toolNames.includes("tideforge_new"));
     assert.ok(toolNames.includes("tideforge_build"));
     assert.ok(toolNames.includes("tideforge_view"));
     assert.ok(toolNames.includes("tideforge_inspect"));
+    assert.equal(toolNames.length, 9);
     assert.match(lines[2].result.content[0].text, /defineAsset/);
     const lessons = JSON.parse(lines[3].result.content[0].text);
     assert.equal(lessons.version, 0);
@@ -439,6 +538,12 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
     assert.equal(view.files.length, 2);
     assert.match(view.files[0].file, /view_az-35_el19\.png$/);
     for (const f of view.files) assert.ok(fs.existsSync(f.file), `missing ${f.file}`);
+    const made = JSON.parse(lines[6].result.content[0].text);
+    assert.equal(made.ok, true);
+    assert.equal(made.template, "lantern");
+    assert.ok(fs.existsSync(made.file), `missing ${made.file}`);
+    assert.match(fs.readFileSync(made.file, "utf8"), /name: "mcp_lantern"/);
+    assert.match(made.next, /^tideforge_build /);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -473,7 +578,7 @@ test("MCP tideforge_skill lists 8 skills, returns one skill's markdown and rejec
 test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare", () => {
   const v = runCli(["--version"]);
   assert.equal(v.status, 0);
-  assert.match(v.stdout.trim(), /^tideforge 0\.1\.1$/);
+  assert.match(v.stdout.trim(), /^tideforge 0\.1\.2$/);
 
   const bad = runCli(["frobnicate"]);
   assert.equal(bad.status, 2);

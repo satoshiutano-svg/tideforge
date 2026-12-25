@@ -10,8 +10,9 @@ import { buildRecipe, checkRecipe, renderCustomViews, type PreviewKind } from ".
 import { compareSnapshots, inspectFile, loadSnapshot } from "./diagnose.ts";
 import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.ts";
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
+import { TEMPLATE_NAMES, getTemplate, renderTemplate } from "./templates.ts";
 
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
 
 export {
   SKILLS,
@@ -89,10 +90,23 @@ transformGeometry(g,{pos?,rot?,scale?,quat?}) · mergeGeometries(gs) · flatFace
 MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"brick"|"concrete"|"rust"|"leather"|"paint"|"checker"} // texture every major surface by default
 Budget: {triangles?,bytes?,parts?,maxDimension?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
 Transform: {pos?:[x,y,z],rot?:[x,y,z] radians,scale?:number|[x,y,z],quat?:[x,y,z,w]}
-Recipe: write recipes/<name>.ts from the minimal recipe in "tideforge skill tideforge-recipe" · fast loop: "tideforge quick recipe.ts"
-Skills (8): tideforge, tideforge-reference, tideforge-recipe, tideforge-materials, tideforge-look, tideforge-debug, tideforge-workflow, tideforge-mcp — MCP tideforge_skill {name} or CLI "tideforge skill <name>".`;
+Recipe: scaffold with "./tideforge new <template> <name> --quick" (templates: ${TEMPLATE_NAMES.join(", ")}) or write recipes/<name>.ts from the starter recipe in "tideforge skill tideforge" · fast loop: "tideforge quick recipe.ts"
+Skills (8): tideforge, tideforge-reference, tideforge-recipe, tideforge-materials, tideforge-look, tideforge-debug, tideforge-workflow, tideforge-mcp — the front door "tideforge" alone covers the fast path; MCP tideforge_skill {name} or CLI "tideforge skill <name>".`;
 
 const TOOLS = [
+  {
+    name: "tideforge_new",
+    description: "Scaffold a realistic, textured starter recipe from a template: lantern, bench, crate or house. Writes recipes/<name>.ts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        template: { type: "string", description: `Template: ${TEMPLATE_NAMES.join(" | ")}` },
+        name: { type: "string", description: "Asset name (lowercase snake_case, e.g. storm_lantern)" },
+        out: { type: "string", description: "Recipe directory (default recipes)" },
+      },
+      required: ["template", "name"],
+    },
+  },
   {
     name: "tideforge_build",
     description: "Build a Tideforge TS recipe to out/<name>/ (GLB default). Returns compact stats, files, gremlins.",
@@ -217,6 +231,26 @@ function compactGremlins(gremlins: Array<{ code: string; severity: string; detai
 }
 
 async function callTool(name: string, args: Record<string, any>): Promise<{ text: string; isError?: boolean }> {
+  if (name === "tideforge_new") {
+    const template = String(args.template ?? "");
+    const assetName = String(args.name ?? "");
+    if (!getTemplate(template)) throw new Error(`unknown template "${template}" (allowed: ${TEMPLATE_NAMES.join(", ")})`);
+    const source = renderTemplate(template, assetName);
+    const dir = typeof args.out === "string" && args.out ? args.out : "recipes";
+    const file = path.join(dir, `${assetName}.ts`);
+    if (fs.existsSync(file)) throw new Error(`recipe already exists: ${file} (edit it or choose another name)`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, source);
+    return {
+      text: JSON.stringify({
+        ok: true,
+        template,
+        name: assetName,
+        file,
+        next: `tideforge_build {recipe:"${file}", preview:"views", fast:true}`,
+      }),
+    };
+  }
   if (name === "tideforge_build") {
     const res = await buildRecipe(String(args.recipe), {
       ...(typeof args.out === "string" ? { outDir: args.out } : {}),
@@ -357,7 +391,7 @@ async function handleMessage(msg: any): Promise<void> {
           protocolVersion,
           capabilities: { tools: {} },
           serverInfo: { name: "tideforge", version: VERSION },
-          instructions: "Tideforge builds procedural 3D assets from TS recipes. Start with tideforge_skill {name:\"tideforge\"} (front door to 8 compact skills), then tideforge_api for the recipe API; default build output is terse.",
+          instructions: "Tideforge builds procedural 3D assets from TS recipes. Start with tideforge_skill {name:\"tideforge\"} (one skill covers the fast path), scaffold with tideforge_new or write a recipe, then loop tideforge_build with preview:\"views\", fast:true; default output is terse.",
         },
       });
       return;

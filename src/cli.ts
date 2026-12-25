@@ -36,10 +36,12 @@ import {
   revertLessons,
 } from "./learn.ts";
 import { RefsError, fetchReferenceImages, refsOutputDir } from "./refs.ts";
+import { TEMPLATE_NAMES, getTemplate, renderTemplate, templateCatalog } from "./templates.ts";
 
 const HELP = `tideforge — fast procedural 3D asset builder
 
 USAGE
+  tideforge new [<template> <name>] [options]   Scaffold a realistic textured starter recipe
   tideforge quick <recipe.ts> [options]       Check + GLB + fast 1K views.png + inspect
   tideforge build <recipe.ts...> [options]    Build asset(s)
   tideforge view <recipe.ts> [options]        Render one angle or a recipe camera preset (PNG)
@@ -52,6 +54,13 @@ USAGE
                                                Gated lessons: add -> eval -> user approve -> prompt
   tideforge refs "<subject>" [options]         Fetch 3-6 web reference images (no API key)
   tideforge --help | --version
+
+NEW OPTIONS
+  (no args)              List starter templates
+  <template> <name>      Write recipes/<name>.ts from template: ${TEMPLATE_NAMES.join(", ")}
+  --out DIR              Recipe directory (default recipes)
+  --quick                Build immediately with quick (adds 3 quick output lines)
+  --json                 Print one compact JSON object
 
 QUICK OPTIONS
   --out DIR              Output dir (default out/<name>)
@@ -150,7 +159,7 @@ interface Parsed {
 }
 
 function parseArgv(argv: string[]): Parsed {
-  const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install"]);
+  const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install", "quick"]);
   const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "name", "n"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
@@ -580,6 +589,52 @@ async function cmdSkill(parsed: Parsed): Promise<number> {
   return 0;
 }
 
+async function cmdNew(parsed: Parsed): Promise<number> {
+  const { args, flags } = parsed;
+  if (args.length === 0) {
+    const catalog = templateCatalog();
+    if (flags.json) {
+      console.log(JSON.stringify(catalog));
+      return 0;
+    }
+    if (!flags.quiet) {
+      console.log(`Tideforge templates (${catalog.length}) — tideforge new <template> <name> [--quick]`);
+      for (const t of catalog) console.log(`${t.name.padEnd(10)} ${t.summary}`);
+    }
+    return 0;
+  }
+  if (args.length !== 2) throw new UsageError("new needs <template> <name> (templates: " + TEMPLATE_NAMES.join(", ") + ")");
+  const [templateName, rawName] = args;
+  if (!getTemplate(templateName)) throw new UsageError(`unknown template "${templateName}" (allowed: ${TEMPLATE_NAMES.join(", ")})`);
+  const name = rawName.replace(/\.ts$/, "");
+  let source: string;
+  try {
+    source = renderTemplate(templateName, name);
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+  const dir = typeof flags.out === "string" ? flags.out : "recipes";
+  const file = path.join(dir, `${name}.ts`);
+  if (fs.existsSync(file)) throw new UsageError(`recipe already exists: ${disp(file)} (edit it or choose another name)`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, source);
+
+  const quickFlags: Record<string, string | boolean> = {};
+  if (flags.json) quickFlags.json = true;
+  if (flags.quiet) quickFlags.quiet = true;
+  if (flags.quick) {
+    if (!flags.quiet && !flags.json) console.log(`new ${disp(file)} (${templateName} template)`);
+    return await cmdQuick({ command: "quick", args: [file], flags: quickFlags });
+  }
+  if (flags.quiet) return 0;
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: true, template: templateName, name, file: disp(file), next: `${CLI_PREFIX} quick ${disp(file)}` }));
+    return 0;
+  }
+  console.log(`new ${disp(file)} (${templateName} template) · next: ${CLI_PREFIX} quick ${disp(file)}`);
+  return 0;
+}
+
 function mergeGremlins(primary: Gremlin[], extra: Gremlin[]): Gremlin[] {
   const seen = new Set(primary.map((g) => `${g.code}|${g.id}|${g.detail}`));
   const out = [...primary];
@@ -788,6 +843,8 @@ async function main(): Promise<number> {
       return 0;
     }
     switch (parsed.command) {
+      case "new":
+        return await cmdNew(parsed);
       case "build":
         return await cmdBuild(parsed);
       case "view":

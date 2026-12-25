@@ -51,9 +51,9 @@ Build a convincing, textured PBR model with realistic proportions, bevels, layer
 
 1. Detect my OS and CPU, then download the matching standalone Tideforge binary with curl from one of these direct links: https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64 (Linux x86_64), https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-arm64 (Linux arm64), https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-macos-universal (macOS Intel or Apple Silicon), https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-windows-x64.exe (Windows x64). Save it as `tideforge` (macOS/Linux) or `tideforge.exe` (Windows) in a workspace folder — no Node, Bun, npm or Python needed. On macOS/Linux run `chmod +x tideforge`, then run every command from that folder as `./tideforge`. On Windows run `.\tideforge.exe` instead.
    If no release download works, fall back to `git clone https://github.com/satoshiutano-svg/tideforge.git && cd tideforge` and use `node src/cli.ts` everywhere instead of `./tideforge` (needs Node >= 22.18; do not run npm install).
-2. Read the first skill with `./tideforge skill tideforge` — that one skill is enough to build a realistic, finished asset. Load other skills with `./tideforge skill <name>` only when needed (materials and recipe skills have full textured palettes and a realism pass).
+2. Read the first skill with `./tideforge skill tideforge` — that one skill covers the whole fast path (scaffold, API, QA, fixes) to build a realistic, finished asset. Load other skills with `./tideforge skill <name>` only when needed.
 3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference photos with `./tideforge refs "<my subject>"` (binary uses system curl; or use your own image tools), view them all, and note materials, textures, wear, seams and signature details. Write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
-4. Write `recipes/<name>.ts` using the realistic starter recipe in the `tideforge` skill: textured PBR materials (wood, metal, fabric, stone, brick, concrete, rust, leather, paint), bevels, secondary forms, fasteners, trim and wear. Then loop `./tideforge quick recipes/<name>.ts` until it exits 0. Open `out/<name>/views.png`, compare with the reference photos, and fix the biggest mismatch (max 3 blockout passes). Finish with one realism/detail pass so the result reads as a real object, not a toy; rerun `quick`.
+4. Start from a realistic template with `./tideforge new <template> <name> --quick` (templates: lantern, bench, crate, house) or write `recipes/<name>.ts` from the starter recipe in the `tideforge` skill: textured PBR materials (wood, metal, fabric, stone, brick, concrete, rust, leather, paint), bevels, secondary forms, fasteners, trim and wear. Then loop `./tideforge quick recipes/<name>.ts` until it exits 0. Open `out/<name>/views.png`, compare with the reference photos, and fix the biggest mismatch (max 3 blockout passes). Finish with one realism/detail pass so the result reads as a real object, not a toy; rerun `quick`.
 5. Show me `out/<name>/views.png`, report the final stats line, and honestly say what still differs from the references. Never commit `out/` or `dist/`.
 
 My asset: <describe your asset here>
@@ -63,6 +63,7 @@ Works for any user on any OS: the agent detects your system and grabs the right 
 
 ## Realistic by default
 
+- **Fast workflow** — one skill covers the fast path, `tideforge new <template> <name> --quick` scaffolds a realistic textured recipe and builds it in one command, and `quick` returns stats + preview + next hint in 3 lines.
 - **Textures on every major surface** — 10 tileable procedural textures: `wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, plus `checker` for UV checks. Flat color is reserved for glass, emissive, rubber and tiny parts.
 - **PBR values that read correctly** — real metals stay metallic (0.85–0.95), wood/stone/fabric/leather stay dielectric, roughness matches the material instead of everything looking like shiny plastic.
 - **Detail beyond blockout** — the built-in skills enforce bevels, secondary forms, seams, trim, fasteners, wear and one realism/detail pass before an asset is called finished.
@@ -90,8 +91,10 @@ Or clone and run from source with Node ≥ 22.18 (zero dependencies, no build st
 git clone https://github.com/satoshiutano-svg/tideforge.git
 cd tideforge
 node src/cli.ts quick examples/lantern.ts       # check + GLB + 1K views.png + inspect
+node src/cli.ts new crate wooden_chest --quick   # scaffold + build in one command
 node src/cli.ts skill --install                 # 8 skills for Claude Code / Codex / OpenCode
-node src/cli.ts mcp                             # stdio MCP server (8 tools)
+node src/cli.ts mcp                             # stdio MCP server (9 tools)
+npm run audit:workflow                          # workflow token/time/quality budget check
 npm run binary                                  # → dist/tideforge (~3 MB, no Node needed)
 ```
 
@@ -103,7 +106,7 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 
 - Previews come from a CPU rasterizer with a fixed studio rig — a strong studio QA render, not an offline film render. Final photorealism depends on recipe detail and the lighting/HDRI in Blender, Godot, three.js or another PBR engine.
 - Textures are tileable procedural greyscale patterns multiplied by each material's color. Ten kinds are built in; recipes cannot upload photo textures yet.
-- v0.1.1 is static geometry and materials: no keyframe animation, rigging or explorable environments yet.
+- v0.1.2 is static geometry and materials: no keyframe animation, rigging or explorable environments yet.
 - The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux and Apple Silicon, tiny float tolerance on Windows and Intel macOS). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
 
 ## License

@@ -5,10 +5,8 @@ description: Tideforge realistic PBR materials: complete copy-paste palette bloc
 
 # Materials & complete palettes
 
-Palette entries live in `defineAsset({ palette: { key: { ... } } })`; `part(name, geometry, "key")` picks one.
-Spec: `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture? }`. Defaults: roughness 0.78, metallic 0, alpha 1. Color is sRGB `#rrggbb`.
-
-**Pick the block closest to your object, copy it whole, then adjust hex values to the reference.** Use 4–8 keys and use every key you keep.
+Palette entries live in `defineAsset({ palette: { key: { ... } } })`; `part(name, geometry, "key")` picks one. Spec: `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture? }` (defaults roughness 0.78, metallic 0, alpha 1; color `#rrggbb`).
+**Pick the block closest to your object, copy it whole, adjust hex values to the reference, use 4–8 keys and use every key.**
 
 ## Wooden prop (crate, chest, barrel, cart)
 ```ts
@@ -69,12 +67,10 @@ palette: {
 
 ## Rules
 
-- **Texture every major surface by default.** Available kinds: `wood | metal | fabric | stone | brick | concrete | rust | leather | paint`. Leave flat color only for glass, emissive, rubber and tiny parts; flat single-color surfaces look like toys.
-- Use the right kind: wood/planks `wood`; bare/brushed metal `metal`; painted car/appliance/metal `paint`; weathered steel `rust`; brick/masonry `brick`; slabs/walls `concrete`; rock/roof `stone`; cloth/upholstery `fabric`; straps/seats `leather`. Reuse kinds to keep GLB bytes sane (`TF021`).
-- **Metallic**: real metals 0.85–0.95; wood, stone, brick, concrete, cloth, leather, rubber, plastic, ceramic, glass 0–0.05 (dark glass 0.1). Painted metal keeps low metallic (0.0–0.2).
-- **Roughness**: polished metal/glass/ceramic 0.05–0.3; brushed metal 0.3–0.5; paint/plastic 0.35–0.5; wood 0.65–0.85; stone/brick/concrete 0.8–0.92; fabric/leather/rubber 0.7–0.95.
-- **Colors** come from the reference: 3–5 dominant realistic hex values, one muted accent, no neon or oversaturated plastic colors. Add small tonal variation by splitting panels/trim into separate palette keys.
+- **Texture every major surface by default:** `wood | metal | fabric | stone | brick | concrete | rust | leather | paint`. Flat only for glass, emissive, rubber, tiny parts. Match kind to material: wood `wood`; metal `metal`; painted metal `paint`; weathered steel `rust`; masonry `brick`; slabs `concrete`; rock/roof `stone`; cloth `fabric`; straps/seats `leather`. Reuse kinds to keep GLB bytes sane (`TF021`).
+- **Metallic:** real metals 0.85–0.95; wood, stone, brick, concrete, cloth, leather, rubber, plastic, ceramic, glass 0–0.05 (dark glass 0.1); painted metal 0–0.2.
+- **Roughness:** polished metal/glass/ceramic 0.05–0.3; brushed metal 0.3–0.5; paint/plastic 0.35–0.5; wood 0.65–0.85; stone/brick/concrete 0.8–0.92; fabric/leather/rubber 0.7–0.95.
+- **Colors** from the reference: 3–5 muted dominant hex values + one accent, no neon. Split panels/trim into separate keys for tonal variation.
 - **Textures** are tileable, embedded in the GLB (box-projected 0.5 tiles/m) and drawn in previews. Built-in geometry gets UVs automatically; `TF045` = textured geometry without UVs.
-- **Alpha** (`alpha < 1`) exports BLEND (needs sorting in engines). Use only for glass/water/fx; when unsure use opaque dark glass. Glass with alpha also needs `doubleSided: true`.
-- **Emissive**: lamp shades, windows, screens, flames → `emissive: "#ff9d2e", emissiveStrength: 0.5–1.5`; base color can be the same warm tone.
-- Unused palette keys warn (`TF042`) — delete or use them. Keys lowercase/camelCase, unique.
+- **Alpha** (`alpha < 1`) exports BLEND; use only for glass/water/fx and add `doubleSided: true`. **Emissive:** lamps/windows/flames → `emissive: "#ff9d2e", emissiveStrength: 0.5–1.5`.
+- Unused palette keys warn (`TF042`) — delete or use them; keys lowercase/camelCase, unique.

@@ -1,6 +1,6 @@
 # Tideforge recipe API
 
-A recipe is one self-contained TypeScript file that imports only from `"tideforge"` and default-exports a `defineAsset({...})` scene. No relative imports, no network, no packages.
+A recipe is one self-contained TypeScript file that imports only from `"tideforge"` and default-exports a `defineAsset({...})` scene. No relative imports, no network, no packages. Start from a realistic textured template with `tideforge new <template> <name> --quick` (`lantern`, `bench`, `crate`, `house`), then edit parts and palette to match the real object.
 
 ```ts
 import {
@@ -103,4 +103,4 @@ Code default: 40,000 tris / 2,000,000 GLB bytes / 400 parts. Set an explicit `bu
 
 ## Full reference
 
-The `tideforge-recipe`, `tideforge-materials` and `tideforge-reference` skills (`tideforge skill <name>`), or the MCP tool `tideforge_api`, document every option with examples.
+The front-door `tideforge` skill (`tideforge skill tideforge`) covers the fast path and API cheat sheet; the `tideforge-recipe`, `tideforge-materials` and `tideforge-reference` helpers and the MCP tool `tideforge_api` add full menus, palettes and examples.

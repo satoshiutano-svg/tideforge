@@ -1,14 +1,12 @@
 ---
 name: tideforge-recipe
-description: Tideforge recipe builder manual: realistic layered starter recipe, part breakdown menus with real sizes for crate, table, chair, barrel, lantern, sword, car, house, tree and character, realism/detail pass, API signatures, shape patterns and common recipe mistakes. Load when writing or editing a recipe.
+description: Tideforge recipe builder manual: realistic layered starter recipe, part breakdown menus with real sizes for crate, table, chair, barrel, lantern, sword, car, house, tree and character, realism/detail pass, shape patterns and common recipe mistakes. Load when writing or editing a recipe and the front-door skill is not enough.
 ---
 
 # Recipe builder manual
 
-One file, one `export default defineAsset({...})`, only `import ... from "tideforge"`.
-Copy the starter recipe below into `recipes/<name>.ts`, then swap parts/palette for your object.
-Y-up, metres, front +Z, feet on `y = 0`. Reference block as a `// REFERENCE ...` comment on top.
-**Goal: realistic, textured, production-quality asset — not a flat-colored toy.** The menus below are blockouts: always add textures, bevels and a detail pass.
+One file, one `export default defineAsset({...})`, only `import ... from "tideforge"`. API cheat sheet is in the front door `tideforge` skill. Y-up, metres, front +Z, feet on `y = 0`. Add a `// REFERENCE ...` comment on top.
+**Goal: realistic, textured, production-quality asset — not a flat-colored toy.** Menus are blockouts: always add textures, bevels and a detail pass. Fast scaffold: `./tideforge new <template> <name> [--quick]`.
 
 ## Part breakdown menu (blockout sizes — then add detail)
 
@@ -22,7 +20,7 @@ Y-up, metres, front +Z, feet on `y = 0`. Reference block as a `// REFERENCE ...`
 - **Car / cart** — body box `[1.8,0.42,4.1]` bevel 0.14 at `y=0.52`; hood/trunk boxes; glass cabin box `[1.5,0.5,1.9]` at `y~1.0`; roof; 4 wheels `cylinder({radius:0.34,height:0.24})` rotated `[0,0,Math.PI/2]` at `x=±0.86, z=±1.3, y=radius`; bumpers, grille, 2 headlights, 2 taillights. Wheel radius ≈ 0.22 × car height.
 - **House / hut** — floor slab; 4 walls (front split in two + lintel for the door opening); door box; window pane + sill/head trim; 2 gable triangles via `extrude`; 2 tilted roof slabs (rotate around Z, overhang 0.2 m); chimney; optional steps, shutters, gutters.
 - **Tree / rock** — tree: tapered trunk `cylinder({radiusTop:0.08,radiusBottom:0.18,height:2})` + 2–4 overlapping spheres/flattened spheres for crown; rock: 2–3 rotated/squashed spheres or beveled boxes clustered, grey `stone` palette.
-- **Character blockout** — head sphere radius ≈ height/14 at `y≈1.8`; neck; tapered torso cylinder; hips box; belt; 2 leg cylinders + 2 boot boxes; 2 arm cylinders angled slightly + hand spheres; shoulders box. ~14 parts, height 1.75–1.95 m. This is a blockout — add clothing layers, face details, hair, straps for a finished character.
+- **Character blockout** — head sphere radius ≈ height/14 at `y≈1.8`; neck; tapered torso cylinder; hips box; belt; 2 leg cylinders + 2 boot boxes; 2 arm cylinders angled slightly + hand spheres; shoulders box. ~14 parts, height 1.75–1.95 m — add clothing layers, face details, hair, straps for a finished character.
 
 ## Realistic starter recipe
 
@@ -57,22 +55,13 @@ export default defineAsset({
 });
 ```
 
-## API
-
-- `group(name, children, transform?)` · `part(name, geometry, materialKey | MaterialSpec, transform?)` · `at(node, transform)` · `place(node, transform)`
-- `transform`: `{ pos?: [x,y,z], rot?: [rx,ry,rz] /* radians */, scale?: number | [x,y,z], quat?: [x,y,z,w] }`
-- `box({ size:[x,y,z], bevel? })` centred · `cylinder({ radius | radiusTop/radiusBottom, height, segments?, cap?, flat? })` axis Y · `cone({ radius, height, segments? })` · `sphere({ radius?, widthSegments?, heightSegments?, flat? })`
-- `torus({ radius?, tube?, radialSegments?, tubularSegments? })` in XZ · `lathe({ profile: [[r,y],...], segments?, cap? })` bottom-to-top, `r>=0` · `loft({ sections: [{ z, points: [[x,y],...] }], cap?, smooth? })` equal point counts · `tube({ points: [[x,y,z],...], radius, radialSegments?, closed? })` · `extrude({ points: [[x,y],...], depth })` XY polygon along Z, centred on `z=0`
-- Helpers: `transformGeometry(g, transform)` · `mergeGeometries([...])` · `flatFaces(faces, center?)` · `flatGeometry(pos, idx)` · `smoothNormals(pos, idx)` · `quatFromEulerXYZ`, `quatMultiply`, `quatFromTo`, `quatLookAt`, `TAU`, `DEG`
-- Material inline: `{ color: "#rrggbb", roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?: "wood"|"metal"|"fabric"|"stone"|"brick"|"concrete"|"rust"|"leather"|"paint"|"checker" }`
-
 ## Realism / detail pass (do this before reporting done)
 
-1. **Texture pass:** every major surface uses the closest texture kind; flat color only for glass, emissive, rubber, tiny parts. Split big surfaces into panels/trim with slightly different tones.
+1. **Texture pass:** every major surface uses the closest texture kind (`wood | metal | fabric | stone | brick | concrete | rust | leather | paint`); flat only for glass, emissive, rubber, tiny parts. Split big surfaces into panels/trim with slightly different tones.
 2. **Secondary forms:** break oversized boxes; add thickness, rims, lips, chamfers, seams, recessed panels, gaskets, vents.
-3. **Hardware & wear:** rivets, bolts, hinges, straps, handles, brackets, stitching, scratches, rust patches (`rust` texture), edge trim, labels.
+3. **Hardware & wear:** rivets, bolts, hinges, straps, handles, brackets, stitching, scratches, rust patches (`rust` texture), edge trim.
 4. **Material honesty:** wood grain along length; brushed metal `metal`; paint `paint`; brick `brick`; concrete `concrete`; leather `leather`; cloth `fabric`; real metals metallic 0.85–0.95.
-5. **Check the render:** if `views.png` reads as a plastic toy, cluttered, or single-color, fix the biggest realism gap and rerun `quick`.
+5. **Check the render:** if `views.png` reads as a plastic toy, cluttered, or single-color, fix the biggest gap and rerun `quick`.
 
 ## Shape patterns (copy these)
 
@@ -114,13 +103,4 @@ part("roof_l", box({ size: [1.9, 0.09, 2.8], bevel: 0.01 }), "roof", { pos: [-0.
 - Negative scale flips normals/winding → mirror by rebuilding or rotating instead.
 - Flat single-color toy look → texture every major surface, add panel/trim palette keys, bevel, and a detail pass.
 - Missing `export default` or `build` not returning an array → keep `export default defineAsset({...})` and `build: () => [group("root", [...])]`.
-
-## Clean geometry rules
-
-- Close solids: boxes and cylinders cap by default; lathe profile ends at `r=0` or `cap:true`; `cap:false` only for open tubes/glass shades.
-- Bevel boxes > 20 cm (`0.01`–`0.03`); small details can stay unbeveled. Break huge surfaces with seams/panels instead of one slab.
-- Segments: small 8–12, normal 12–24, hero ≤ 32. Cylinder 12–20, sphere 16×10–24×16, torus 8×24.
-- Soft/organic shapes: smooth normals; hard/angular parts: `flat: true` or `flatGeometry`.
-- One material per part; static same-material pieces → `mergeGeometries` (one part, one draw call).
-- Budget explicit in every recipe; realistic assets typically use 15–30k tris / 0.6–1.2 MB / 80–150 parts (code defaults: 40k / 2 MB / 400).
-- Every palette key used (unused warns `TF042`); part names unique; feet on `y=0`; centres on X/Z.
+- Custom geometry with texture → ensure UVs or use built-in primitives (`TF045`); close solids (caps/`r=0` ends).

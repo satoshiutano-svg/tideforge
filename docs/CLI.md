@@ -5,6 +5,7 @@ Use the standalone binary as `tideforge <command>` (or `./tideforge <command>` /
 ## Commands
 
 ```
+tideforge new [<template> <name>] [options]  Scaffold a realistic textured recipe (lantern, bench, crate, house)
 tideforge quick <recipe.ts> [options]        Check + GLB + fast 1K views.png + inspect, terse with next: hint
 tideforge build <recipe.ts...> [options]     Build asset(s). Default writes GLB + manifest.json only.
 tideforge view <recipe.ts> [options]         Render one angle or a recipe camera preset to PNG
@@ -17,6 +18,16 @@ tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
 tideforge refs "<subject>" [--name SLUG] [--n N] [--out DIR]
 tideforge --help | --version
 ```
+
+### `new`
+
+Scaffolds a realistic, textured, budgeted starter recipe so agents edit specific parts instead of authoring a recipe from zero. With no args, lists the templates; `--json` prints the catalog.
+
+```
+tideforge new <template> <name> [--out DIR] [--quick] [--json] [--quiet]
+```
+
+Templates: `lantern`, `bench`, `crate`, `house`. Writes `<out>/<name>.ts` (default `recipes/<name>.ts`) with palette, camera views, `// REFERENCE ... assumed: true`, bevels and textures on every major surface; refuses to overwrite an existing file. Names are lowercase snake_case (`wooden_chest`). `--quick` runs `quick` on the new recipe in the same command: line 1 `new <file> (<template> template)`, then the usual 3 quick lines. Each template builds with 0 errors and ≥3 textured materials.
 
 ### `quick`
 
@@ -99,28 +110,30 @@ Stable gremlin codes: `TF001` non-finite · `TF002` empty geometry · `TF003` ba
 ## Agent workflow
 
 ```bash
+tideforge new crate wooden_chest --quick   # scaffold template + build + preview in one command
 tideforge skill                     # list the 8 focused skills (name, description, line count)
 tideforge skill tideforge-reference # print one skill (front door: tideforge)
 tideforge skill --install           # write all 8 skills for Claude Code, Codex, OpenCode user skill dirs
 tideforge skill --install tideforge tideforge-reference   # install only selected skills
 # or copy skills/<name>/SKILL.md into your project's .agents/skills/<name>/
+npm run audit:workflow              # workflow audit: skill tokens, fast-path steps, template quality, timings
 ```
 
 The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically in the CLI/binary (`src/skills-data.ts`, regenerated with `npm run skills:sync`):
 
 | Skill | Use when |
 | --- | --- |
-| `tideforge` | Start here: self-contained 5-step fast path for realistic, textured PBR assets, primitive chooser, 7-question visual QA, quick error fixes, skill map |
+| `tideforge` | Start here: self-contained fast path (scaffold or edit → quick → 7-question QA → report), full API cheat sheet, starter recipe, primitive chooser, palettes, quick fixes, skill map. One load covers the normal task |
 | `tideforge-reference` | Look-before-you-model ritual: 3–6 real reference photos with material close-ups (fast key-free fetch via `tideforge refs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
-| `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), realistic layered starter recipe, realism/detail pass, API, shape patterns, common mistakes |
+| `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), realistic layered starter recipe, realism/detail pass, shape patterns, common mistakes |
 | `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) with textures on major surfaces + roughness/metallic/texture/alpha rules |
 | `tideforge-look` | 7-question visual QA including materials/textures/toy-look check, defect → fix table, `view` angles/modes, stop rule |
 | `tideforge-debug` | Common recipe mistakes first, then every `TFxxx` gremlin → cause → fix, budget cuts, 3-strike rule |
-| `tideforge-workflow` | New-asset loop with realism pass, edit-with-`--against` regression, token discipline, finish checklist, report template |
-| `tideforge-mcp` | MCP config snippets, 8-tool map, compact call order |
+| `tideforge-workflow` | Edit-with-`--against` regression, token discipline, finish checklist, report template |
+| `tideforge-mcp` | MCP config snippets, 9-tool map, compact call order |
 
 Skills spell commands as `./tideforge …` (standalone binary in your workspace folder); from a source checkout without the binary substitute `node src/cli.ts …`.
-Typical agent loop: load `tideforge` alone → reference photos (or `assumed: true`) → write `recipes/<name>.ts` from the realistic starter recipe → `quick` → open `views.png`, fix the biggest mismatch (≤3 blockout passes) → one realism/detail pass (textures on every major surface, secondary forms, hardware, wear) → report honestly.
+Typical agent loop: load `tideforge` alone → `new <template> <name> --quick` or write `recipes/<name>.ts` from the starter recipe → real-world object with image tools/network: `refs` 3–6 photos and write the `REFERENCE` block (`tideforge-reference` has the full ritual) → open the one `views.png`, fix the biggest mismatch (≤3 blockout passes) → one realism/detail pass (textures on every major surface, secondary forms, hardware, wear) → report honestly. Offline or no image tools: keep `assumed: true` and continue.
 
 ### MCP server
 
@@ -138,9 +151,9 @@ command = "tideforge"
 args = ["mcp"]
 ```
 
-Tools: `tideforge_skill` (list the 8 skills or fetch one), `tideforge_build`, `tideforge_view`, `tideforge_check`, `tideforge_inspect`, `tideforge_compare`, `tideforge_api`, `tideforge_lessons`. Results are compact JSON (stats/files/gremlins/ASCII on request) so agents don't burn context on full manifests. Approval of lessons is intentionally **not** exposed over MCP — only a human runs `tideforge learn approve`.
+Tools: `tideforge_skill` (list the 8 skills or fetch one), `tideforge_new` (scaffold template recipe), `tideforge_build`, `tideforge_view`, `tideforge_check`, `tideforge_inspect`, `tideforge_compare`, `tideforge_api`, `tideforge_lessons`. Results are compact JSON (stats/files/gremlins/ASCII on request) so agents don't burn context on full manifests. Approval of lessons is intentionally **not** exposed over MCP — only a human runs `tideforge learn approve`.
 
-Token-saving loop: write the recipe from the skill skeleton → `tideforge quick recipe.ts` (3 lines + `next:` hint) → fix gremlins from their `fix:` hints → open the one `views.png` → `tideforge view` only for a close-up or another angle → `--against prevDir` before changing an approved asset.
+Token-saving loop: `tideforge_new {template, name}` (or write the recipe from the skill starter) → `tideforge_build {recipe, preview:"views", fast:true}` → fix gremlins from their `fix:` hints → open the one `views.png` → `tideforge_view` only for a close-up or another angle → `against` before changing an approved asset.
 
 ### Gated lessons loop
 
@@ -184,6 +197,7 @@ src/refs.ts        key-free reference image fetcher (web image search → /tmp/t
 src/mcp.ts         skill catalog/installer, stdio MCP server, API reference
 src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm run skills:sync)
 src/learn.ts       gated lesson store, eval suite, versioned approve/revert
+src/templates.ts   realistic textured starter templates for `tideforge new`
 src/index.ts       public API surface (recipes import from "tideforge")
 native/quickjs/    vendored QuickJS 2025-09-13 (MIT) — JS engine for the tiny binary
 native/host.c      portable C host (POSIX + Win32): fs, sha256, zlib, spawn, stdin, event loop
@@ -218,7 +232,7 @@ npm run skills:sync                         # after editing any skills/<name>/SK
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
 npm run parity -- --gates                   # 15 Node ↔ tiny parity checks + size/speed gates
-git tag v0.1.1 && git push origin v0.1.1    # publishes the 4 binaries + SHA256SUMS release (maintainers)
+git tag v0.1.2 && git push origin v0.1.2    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts quick examples/lantern.ts
@@ -238,5 +252,5 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 - Procedural textures are 10 tileable greyscale patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `checker`) chosen by name and multiplied by the material color; recipes cannot upload arbitrary image files and there are no normal/roughness/occlusion texture maps yet. Realistic output comes from combining textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux and Apple Silicon (Windows and Intel macOS: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
-- Scope for v0.1.1 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
+- Scope for v0.1.2 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
 - The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it).

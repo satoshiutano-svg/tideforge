@@ -1,6 +1,6 @@
 {
   "name": "tideforge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Zero-dependency TypeScript procedural 3D asset builder: recipes to GLB/glTF/OBJ/STL/PLY, software previews, gremlin diagnostics, MCP server and a single binary.",
   "license": "MIT",
   "author": "Ulfat Khan",
@@ -45,6 +45,7 @@
     "docs"
   ],
   "scripts": {
+    "audit:workflow": "node scripts/audit-workflow.mjs",
     "build": "node src/cli.ts build",
     "check": "node src/cli.ts check",
     "test": "node --test tests/*.test.ts",

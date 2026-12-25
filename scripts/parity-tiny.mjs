@@ -526,6 +526,21 @@ check("skill list + skill tideforge text identical", () => {
   return `${a}; ${b}`;
 });
 
+// 9b) starter template scaffold output identical
+check("new: scaffolded template recipe identical", () => {
+  const nodeOut = path.join(work, "new-node");
+  const tinyOut = path.join(work, "new-tiny");
+  const n = runNode(["new", "crate", "parity_chest", "--out", nodeOut]);
+  const t = runTiny(["new", "crate", "parity_chest", "--out", tinyOut]);
+  expect(n.status === 0, `node new failed: ${n.stderr}`);
+  expect(t.status === 0, `tiny new failed: ${t.stderr}`);
+  const file = "parity_chest.ts";
+  sameText(fs.readFileSync(path.join(nodeOut, file), "utf8"), fs.readFileSync(path.join(tinyOut, file), "utf8"), "new recipe source");
+  // The `next:` hint names the current entrypoint (`node src/cli.ts` vs `tideforge`).
+  const norm = (s, out) => normText(s).replaceAll(out, "<out>").replace(/next: (?:node src\/cli\.ts|tideforge) quick/, "next: <cli> quick");
+  return sameText(norm(n.stdout, nodeOut), norm(t.stdout, tinyOut), "new output");
+});
+
 // 10) inspect --json
 check("inspect lantern.glb --json identical", () => {
   const file = path.join(lanternTinyOut, "lantern.glb");
