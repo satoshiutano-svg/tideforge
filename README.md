@@ -7,6 +7,14 @@
 A zero-dependency TypeScript procedural 3D asset builder for humans and AI agents.
 One self-contained recipe → game-ready **GLB** (plus glTF, OBJ, STL, PLY), CPU-rendered previews, actionable diagnostics and regression checks — no browser, no GPU, no Python, no `npm install`.
 
+<p align="center">
+  <a href="https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64"><img src="https://img.shields.io/badge/Download-Linux_x64-2ea44f?style=for-the-badge" alt="Download Tideforge for Linux x64"></a>
+  <a href="https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-arm64"><img src="https://img.shields.io/badge/Download-Linux_arm64-2ea44f?style=for-the-badge" alt="Download Tideforge for Linux arm64"></a>
+  <a href="https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-macos-universal"><img src="https://img.shields.io/badge/Download-macOS_universal-111111?style=for-the-badge" alt="Download Tideforge for macOS (Intel + Apple Silicon)"></a>
+  <a href="https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-windows-x64.exe"><img src="https://img.shields.io/badge/Download-Windows_x64-0078d4?style=for-the-badge" alt="Download Tideforge for Windows x64"></a>
+</p>
+<p align="center"><sub>Direct downloads from the latest release · standalone binaries, no Node needed · <a href="https://github.com/satoshiutano-svg/tideforge/releases/latest/download/SHA256SUMS">SHA256SUMS</a></sub></p>
+
 [![CI](https://github.com/satoshiutano-svg/tideforge/actions/workflows/ci.yml/badge.svg)](https://github.com/satoshiutano-svg/tideforge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node >= 22.18](https://img.shields.io/badge/node-%3E%3D22.18-5fa04e.svg)](package.json)
@@ -39,7 +47,7 @@ You describe the asset. Your AI agent does the rest, using Tideforge's 8 built-i
 ```text
 Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiutano-svg/tideforge and use it for my 3D asset.
 
-1. Download the standalone Tideforge binary for my OS (Linux x64/arm64, macOS universal, Windows x64) from https://github.com/satoshiutano-svg/tideforge/releases and save it as `tideforge` (macOS/Linux) or `tideforge.exe` (Windows) in a workspace folder — no Node, Bun, npm or Python needed. On macOS/Linux run `chmod +x tideforge`, then run every command from that folder as `./tideforge`. On Windows run `.\tideforge.exe` instead.
+1. Detect my OS and CPU, then download the matching standalone Tideforge binary from https://github.com/satoshiutano-svg/tideforge/releases/latest/download/ — `tideforge-linux-x64` (Linux x86_64), `tideforge-linux-arm64` (Linux arm64), `tideforge-macos-universal` (macOS Intel or Apple Silicon) or `tideforge-windows-x64.exe` (Windows x64). Save it as `tideforge` (macOS/Linux) or `tideforge.exe` (Windows) in a workspace folder — no Node, Bun, npm or Python needed. On macOS/Linux run `chmod +x tideforge`, then run every command from that folder as `./tideforge`. On Windows run `.\tideforge.exe` instead.
    If no release download works, fall back to `git clone https://github.com/satoshiutano-svg/tideforge.git && cd tideforge` and use `node src/cli.ts` everywhere instead of `./tideforge` (needs Node >= 22.18; do not run npm install).
 2. Read the first skill with `./tideforge skill tideforge` — that one skill is enough to build a clean asset. Load other skills with `./tideforge skill <name>` only when needed.
 3. Before modeling, follow the tideforge-reference ritual: download 3-6 real reference images with `./tideforge refs "<my subject>"` (binary uses system curl; or use your own image tools), view them all, write the REFERENCE block comment at the top of the recipe. If images are unavailable, write the block from knowledge with `assumed: true` and continue.
@@ -49,7 +57,7 @@ Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiut
 My asset: <describe your asset here>
 ```
 
-No runtime to install: the standalone binary needs nothing on your computer (system `curl` only for reference image downloads). Prefer source? Clone the repo and run `node src/cli.ts` with Node ≥ 22.18 — no `npm install` ever needed.
+Works for any user on any OS: the agent detects your system and grabs the right direct binary, or you can click a download button above. No runtime to install — the standalone binary needs nothing on your computer (system `curl` only for reference image downloads). Prefer source? Clone the repo and run `node src/cli.ts` with Node ≥ 22.18 — no `npm install` ever needed.
 
 ## What you get
 

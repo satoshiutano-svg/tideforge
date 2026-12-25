@@ -23,7 +23,7 @@ jobs:
             asset: tideforge-linux-arm64
             built: dist/tideforge
           - name: macos-universal
-            os: macos-latest
+            os: macos-15-intel
             universal: "1"
             asset: tideforge-macos-universal
             built: dist/tideforge

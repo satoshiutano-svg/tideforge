@@ -220,9 +220,12 @@ test("README prompt matches PROMPT.txt and points at binary + refs", () => {
   const prompt = fs.readFileSync(path.join(ROOT, "PROMPT.txt"), "utf8");
   assert.equal(match[1] + "\n", prompt);
   assert.match(readme, /\[`PROMPT\.txt`\]\(PROMPT\.txt\)/);
-  assert.match(prompt, /releases/);
+  assert.match(prompt, /releases\/latest\/download/);
   assert.match(prompt, /\.\/tideforge refs/);
   assert.doesNotMatch(prompt, /fetch-refs/);
+  for (const asset of ["tideforge-linux-x64", "tideforge-linux-arm64", "tideforge-macos-universal", "tideforge-windows-x64.exe", "SHA256SUMS"]) {
+    assert.ok(readme.includes(`/releases/latest/download/${asset}`), `README missing direct download link for ${asset}`);
+  }
 });
 
 test("refs: CLI validation, search-page parsing, filtering and output dirs", () => {
