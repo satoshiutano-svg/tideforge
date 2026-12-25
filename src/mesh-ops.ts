@@ -851,7 +851,7 @@ export function subdivideGeometry(g: Geometry, levels = 1, opts: SubdivideOption
   const uv = ensureGeometryUv(g);
   const P = g.positions, I = g.indices;
   const clusters = clusterPositions(P, 1e-5);
-  const mesh: PolyMesh = { pos: Array.from(clusters.positions), faces: [], faceUvs: [] };
+  let mesh: PolyMesh = { pos: Array.from(clusters.positions), faces: [], faceUvs: [] };
   for (let t = 0; t < I.length; t += 3) {
     const ia = I[t], ib = I[t + 1], ic = I[t + 2];
     const a = clusters.ids[ia], b = clusters.ids[ib], c = clusters.ids[ic];

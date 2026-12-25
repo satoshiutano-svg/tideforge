@@ -519,6 +519,22 @@ check("build garden_bench: GLB + manifest byte-identical", () => {
   ].join(", ");
 });
 
+// 8b) Wave 1 example: rig/skin, anchors, shape ops + deformers (export + skinned preview)
+check("build rigged_dummy --preview views: GLB + manifest byte-identical, skinned preview pixel-identical", () => {
+  const args = ["build", "examples/rigged_dummy.ts", "--preview", "views", "--views-size", "512", "--fast", "--out"];
+  const nodeOut = path.join(work, "dummy-node");
+  const tinyOut = path.join(work, "dummy-tiny");
+  const n = runNode([...args, nodeOut]);
+  expect(n.status === 0, `node build failed: ${n.stderr}`);
+  const t = runTiny([...args, tinyOut]);
+  expect(t.status === 0, `tiny build failed: ${t.stderr}`);
+  return [
+    sameFile(path.join(nodeOut, "rigged_dummy.glb"), path.join(tinyOut, "rigged_dummy.glb")),
+    sameFile(path.join(nodeOut, "manifest.json"), path.join(tinyOut, "manifest.json")),
+    samePixels(path.join(nodeOut, "views.png"), path.join(tinyOut, "views.png")),
+  ].join(", ") + ` (${t.ms.toFixed(0)} ms)`;
+});
+
 // 9) skill output
 check("skill list + skill tideforge text identical", () => {
   const a = sameText(runNode(["skill"]).stdout, runTiny(["skill"]).stdout, "skill list");

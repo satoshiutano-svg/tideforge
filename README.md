@@ -106,7 +106,7 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 
 - Previews come from a CPU rasterizer with a fixed studio rig — a strong studio QA render, not an offline film render. Final photorealism depends on recipe detail and the lighting/HDRI in Blender, Godot, three.js or another PBR engine.
 - Textures are procedural and deterministic. The legacy `texture` field embeds a 128 px greyscale albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` generates PBR albedo, OpenGL +Y-up normal and ORM (occlusion/roughness/metallic) maps on authored UVs. Ten kinds are built in; recipes cannot upload photo textures yet.
-- v0.2.0 is static geometry and materials: no keyframe animation, rigging or explorable environments yet. `refs` pulls 4 JPEG/PNG photos into one numbered 2048×2048 `refs.png` sheet (skipping WebP/AVIF/GIF) and `--again` fetches a fresh batch.
+- v0.3.0 adds rigging/skinning, anchors, shape ops/deformers/sweeps and procedural PBR maps: no keyframe animation, external texture files or explorable environments yet. `refs` pulls 4 JPEG/PNG photos into one numbered 2048×2048 `refs.png` sheet (skipping WebP/AVIF/GIF) and `--again` fetches a fresh batch.
 - The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux and Apple Silicon, tiny float tolerance on Windows and Intel macOS). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
 
 ## License

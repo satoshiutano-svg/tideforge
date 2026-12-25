@@ -42,6 +42,9 @@ export type {
 
 export { getMapData, getMapPng, pngInfo } from "./maps.ts";
 export type { MapChannel } from "./maps.ts";
+export * from "./mesh-ops.ts";
+export * from "./deformers.ts";
+export * from "./kits.ts";
 
 export {
   validateGlbStructure, validateGltfStructure, runChecks, GREMLINS, makeGremlin,

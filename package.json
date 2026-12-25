@@ -1,6 +1,6 @@
 {
   "name": "tideforge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency TypeScript procedural 3D asset builder: recipes to GLB/glTF/OBJ/STL/PLY, software previews, gremlin diagnostics, MCP server and a single binary.",
   "license": "MIT",
   "author": "Ulfat Khan",

@@ -22,6 +22,9 @@ import type { Rgb } from "./core.ts";
 import * as coreRuntime from "./core.ts";
 import * as geometryRuntime from "./geometry.ts";
 import * as mapsRuntime from "./maps.ts";
+import * as meshOpsRuntime from "./mesh-ops.ts";
+import * as deformersRuntime from "./deformers.ts";
+import * as kitsRuntime from "./kits.ts";
 import {
   FORMAT_NAMES,
   GENERATOR,
@@ -175,7 +178,10 @@ export interface AssetManifest {
 // Recipe loader (no module resolution: works in Node source and in a single binary)
 // ---------------------------------------------------------------------------
 
-const RECIPE_RUNTIME: Record<string, unknown> = { ...coreRuntime, ...geometryRuntime, ...mapsRuntime };
+const RECIPE_RUNTIME: Record<string, unknown> = {
+  ...coreRuntime, ...geometryRuntime, ...mapsRuntime,
+  ...meshOpsRuntime, ...deformersRuntime, ...kitsRuntime,
+};
 
 function stripTypeScript(source: string): string {
   const g = globalThis as any;

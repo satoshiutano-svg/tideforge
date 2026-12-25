@@ -30,7 +30,7 @@ import { TEXTURE_PNG_BASE64 } from "./texture-data.ts";
 import { computeTangents, ensureGeometryUv } from "./geometry.ts";
 import { getMapPng, type MapChannel } from "./maps.ts";
 
-export const GENERATOR = "tideforge 0.2.0";
+export const GENERATOR = "tideforge 0.3.0";
 
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;

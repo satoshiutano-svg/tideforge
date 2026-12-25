@@ -79,7 +79,7 @@ export default defineAsset({
 - `group(name, children, transform?)` · `part(name, geometry, materialKey | MaterialSpec, transform?)` · `at(node, transform)` · `place(node, transform)`.
 - Transform: `{ pos?: [x,y,z], rot?: [rx,ry,rz] /* radians */, scale?: number | [x,y,z], quat?: [x,y,z,w] }` — **not** `position`/`rotation`.
 - Primitives: `box({ size, bevel? })` · `cylinder({ radius | radiusTop/radiusBottom, height, segments?, cap? })` axis Y · `cone({ radius, height, segments? })` · `sphere({ radius?, widthSegments?, heightSegments? })` · `torus({ radius?, tube?, radialSegments?, tubularSegments?, arc? })` XZ · `lathe({ profile: [[r,y],...], segments?, cap? })` · `loft({ sections: [{ z, points }], cap?, smooth? })` · `tube({ points, radius, radialSegments?, closed?, caps? })` · `extrude({ points, depth })` · `flatFaces(faces, center)`, `flatGeometry`, `smoothNormals`.
-- Helpers: `transformGeometry(g, transform)` · `mergeGeometries([...])` · `quatFromEulerXYZ`, `quatMultiply`, `quatFromTo`, `quatLookAt`, `TAU`, `DEG`.
+- Helpers: `transformGeometry(g, transform)` · `mergeGeometries([...])` · `quatFromEulerXYZ`, `quatMultiply`, `quatLookAt`, `TAU`, `DEG` · ops/rig: see `tideforge-recipe`.
 - Material: `{ color: "#rrggbb", roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps? }`. Textures: `wood | metal | fabric | stone | brick | concrete | rust | leather | paint | checker`. `maps:{albedo?,normal?,orm?,normalScale?}` = PBR maps.
 - `views: { hero: { eye: [x,y,z], target: [x,y,z], fov? } }` → glTF cameras + `./tideforge view --camera NAME`.
 

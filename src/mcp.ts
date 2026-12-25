@@ -12,7 +12,7 @@ import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 import { TEMPLATE_NAMES, getTemplate, renderTemplate } from "./templates.ts";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 export {
   SKILLS,
@@ -78,7 +78,10 @@ export function installSkills(
 // ---------------------------------------------------------------------------
 
 const API_REF = `Tideforge recipe API (import from "tideforge"):
-defineAsset({name,title?,description?,units?,background?,palette,budget?,views?,build})
+defineAsset({name,title?,description?,units?,background?,palette,budget?,views?,rig?,build})
+rig: {bones:[{name,parent?,pos?,rot?}], pose?} // auto skin weights (<=4, normalized), glTF skins JOINTS_0/WEIGHTS_0, skinned preview
+group(name, children, transform?) · part(name, geometry, materialKey|MaterialSpec, transform?, opts?:{skin?:boolean|string[]}) · anchor(name, transform?) // empty socket node
+at(node, transform) · place(node, transform)
 views: {name: {eye:[x,y,z], target:[x,y,z], fov?}} // camera presets -> glTF cameras + "tideforge view --camera NAME"
 group(name, children, transform?) · part(name, geometry, materialKey|MaterialSpec, transform?)
 at(node, transform) · place(node, transform)
@@ -88,6 +91,7 @@ loft({sections:[{z,points:[[x,y]]}],cap?,smooth?}) · tube({points:[[x,y,z]],rad
 extrude({points:[[x,y]],depth}) // XY outline extruded along Z, centred
 transformGeometry(g,{pos?,rot?,scale?,quat?}) · mergeGeometries(gs) · flatFaces(g) · flatGeometry(g) · smoothNormals(pos,idx)
 UVs/tangents: all primitives author UVs (1 unit=1m) · ensureGeometryUv(g) · uvBox/uvPlanar/uvCylindrical/uvSpherical(g,opts) · uvTransform(g,{scale?,offset?,rotation?}) · computeTangents(g) (glTF VEC4)
+Shape ops: mirrorGeometry(g,axis,{merge?}) · arrayGeometry(g,{count,offset?,rotation?,scale?}) · solidifyGeometry(g,thickness) · weldGeometry(g,tol?) · subdivideGeometry(g,levels?,{smooth?}) · decimateGeometry(g,{ratio?|targetTriangles?}) · booleanGeometry(a,b,"union"|"difference"|"intersect") · bend/twist/taper/shearGeometry(g,{axis?,...}) · sweepCurve(points,{radius?|width?,radialSegments?,thickness?,taper?,closed?,caps?})
 MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"brick"|"concrete"|"rust"|"leather"|"paint"|"checker",maps?:{albedo?,normal?,orm?,normalScale?},mapSize?:256|512|1024|2048} // texture legacy or PBR maps (auto UVs/tangents)
 Budget: {triangles?,bytes?,parts?,maxDimension?,textureBytes?,textureCount?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
 Transform: {pos?:[x,y,z],rot?:[x,y,z] radians,scale?:number|[x,y,z],quat?:[x,y,z,w]}

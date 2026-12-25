@@ -55,7 +55,7 @@ export default defineAsset({
 });
 ```
 
-## Realism / detail pass (do this before reporting done)
+## Realism / detail pass
 
 1. **Texture pass:** every major surface uses the closest texture kind (`wood | metal | fabric | stone | brick | concrete | rust | leather | paint`); flat only for glass, emissive, rubber, tiny parts. Split big surfaces into panels/trim with slightly different tones.
 2. **Secondary forms:** break oversized boxes; add thickness, rims, lips, chamfers, seams, recessed panels, gaskets, vents.
@@ -66,22 +66,22 @@ export default defineAsset({
 ## Shape patterns (copy these)
 
 ```ts
-// Merged slats: one part, one material
+// Merged slats
 const slats = [];
 for (let i = 0; i < 5; i++) {
   slats.push(transformGeometry(box({ size: [1.2, 0.03, 0.09], bevel: 0.006 }), { pos: [0, 0.45, -0.24 + i * 0.12] }));
 }
 const seat = mergeGeometries(slats);
 
-// Wheels (cylinder default axis is Y -> rotate around Z by 90 degrees)
+// Wheels (cylinder Y-axis -> rotate Z 90°)
 for (const [x, z, tag] of [[-0.8, 1.2, "fl"], [0.8, 1.2, "fr"], [-0.8, -1.2, "rl"], [0.8, -1.2, "rr"]])
   part(`wheel_${tag}`, cylinder({ radius: 0.34, height: 0.24, segments: 20 }), "rubber", { pos: [x, 0.34, z], rot: [0, 0, Math.PI / 2] });
 
-// Turned shape: lathe profile bottom-to-top, r=0 ends
+// Lathe: profile bottom-to-top, r=0 ends
 const profile: Array<[number, number]> = [[0, 0], [0.22, 0], [0.24, 0.04], [0.14, 0.30], [0.10, 0.52], [0, 0.52]];
 part("vase", lathe({ profile, segments: 20 }), "ceramic");
 
-// Loft body: equal point count per Z station
+// Loft: equal points per Z station
 const ring = (w: number, h: number): Array<[number, number]> => [[-w, 0], [-w * 0.7, h], [w * 0.7, h], [w, 0]];
 const hull = loft({ sections: [{ z: -2, points: ring(0.6, 0.7) }, { z: 0, points: ring(0.9, 1.0) }, { z: 2, points: ring(0.4, 0.8) }] });
 
@@ -101,6 +101,10 @@ part("roof_l", box({ size: [1.9, 0.09, 2.8], bevel: 0.01 }), "roof", { pos: [-0.
 - Loft error → every section needs the same number of `points`.
 - Extrude wrong depth/position → it is centred on `z = 0` and goes from `-depth/2` to `+depth/2`.
 - Negative scale flips normals/winding → mirror by rebuilding or rotating instead.
-- Flat single-color toy look → texture every major surface, add panel/trim palette keys, bevel, and a detail pass.
 - Missing `export default` or `build` not returning an array → keep `export default defineAsset({...})` and `build: () => [group("root", [...])]`.
 - Custom geometry with texture → ensure UVs or use built-in primitives (`TF045`); close solids (caps/`r=0` ends).
+
+## Shape ops/rig
+
+- Ops:`mirrorGeometry`, `arrayGeometry`, `solidifyGeometry`, `weldGeometry`, `subdivideGeometry`, `decimateGeometry`, `booleanGeometry`, `bend/twist/taper/shearGeometry`, `sweepCurve`
+- Rig: `rig: { bones: [{ name, parent?, pos?, rot? }], pose? }`; `part(..., { skin: true | ["bone"] })`; `anchor(name, tf?)`; glTF skins, `TF070–TF079`.
