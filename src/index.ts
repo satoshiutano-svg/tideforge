@@ -42,6 +42,8 @@ export type {
 
 export { getMapData, getMapPng, pngInfo } from "./maps.ts";
 export type { MapChannel } from "./maps.ts";
+export { MATERIAL_PRESETS, MATERIAL_PRESET_NAMES, materialPreset } from "./materials.ts";
+export type { MaterialPresetName } from "./materials.ts";
 export * from "./mesh-ops.ts";
 export * from "./deformers.ts";
 export * from "./kits.ts";
@@ -59,12 +61,13 @@ export type {
 
 export {
   encodePng, drawText, textWidth, renderHero, renderTurnaroundSheet, renderView,
-  renderViewPrepared, prepareScene, renderDiagnosticSheet, renderAscii,
+  renderViewPrepared, prepareScene, renderDiagnosticSheet, renderAscii, LIGHTING_PRESETS,
   VIEW_ANGLES, viewsTileSize, viewsTileOptions, renderViewsTile, composeViewsSheet, renderViewsSheet,
 } from "./render.ts";
 export type {
   HeroOptions, RenderedImage, SheetOptions, ViewOptions, DiagnosticSheetOptions,
   AsciiOptions, RenderMode, PreparedScene, ViewAngle, ViewsSheetOptions,
+  LightingPreset, RenderStyle,
 } from "./render.ts";
 
 export {

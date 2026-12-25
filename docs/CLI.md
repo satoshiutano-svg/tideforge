@@ -63,6 +63,8 @@ Writes `refs.png` (2048×2048, row-major numbered tiles 1..N), individual `ref1.
 | `--fast` | Lower preview quality for speed (`ssaa=1`, smaller hero/tiles, 1K views). |
 | `--ssaa N` / `--hero-ssaa N` / `--hero-size N` / `--sheet-tile WxH` | Preview quality/size controls. |
 | `--no-ssao` | Disable ambient occlusion in beauty/clay previews. |
+| `--lighting NAME` | Beauty lighting preset: `studio` (default), `sun`, `overcast`, `dramatic`. |
+| `--exposure N` | Exposure multiplier 0.05–8 applied before ACES tone mapping (default 1). |
 | `--home DIR` | Lessons store dir (default `~/.tideforge`, or `TIDEFORGE_HOME`). |
 | `-q, --quiet` | Exit code only. |
 
@@ -77,6 +79,8 @@ Writes `refs.png` (2048×2048, row-major numbered tiles 1..N), individual `ref1.
 | `--camera NAME` | Render a recipe `views` preset (eye/target/fov) instead of azimuth/elevation. |
 | `--mode MODE` | `beauty`, `wireframe`, `normals`, `albedo`, `uv`, `clay` (default `beauty`). |
 | `--no-ground` | Omit the studio floor/shadow in beauty mode. |
+| `--lighting NAME` | Beauty lighting preset: `studio` (default), `sun`, `overcast`, `dramatic`. |
+| `--exposure N` | Exposure multiplier 0.05–8 applied before ACES tone mapping (default 1). |
 | `--fast` | `ssaa=1` + faster PNG encoding. |
 | `--out DIR` / `--json` / `-q` | Output dir (default `out/<name>`) / one JSON object / exit code only. |
 
@@ -100,7 +104,7 @@ Writes `refs.png` (2048×2048, row-major numbered tiles 1..N), individual `ref1.
 
 `tideforge quick` renders this sheet in fast 1K mode (1024²) together with the GLB and inspect in one command. `view` renders any single angle or recipe camera preset without a full build.
 
-Previews render in parallel worker processes: whole-image workers for hero/sheet/diagnostics, and four hidden `__views_tile` workers whose raw RGBA tiles are composed into `views.png` in the parent (`--preview all` costs roughly the slowest image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Legacy textures and PBR maps are sampled through authored UVs with cached mip chains; normal maps perturb the tangent frame (OpenGL +Y-up) and ORM maps drive AO, roughness and metallic. SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
+Previews render in parallel worker processes: whole-image workers for hero/sheet/diagnostics, and four hidden `__views_tile` workers whose raw RGBA tiles are composed into `views.png` in the parent (`--preview all` costs roughly the slowest image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Legacy textures and PBR maps are sampled through authored UVs with cached mip chains; normal maps perturb the tangent frame (OpenGL +Y-up) and ORM maps drive AO, roughness and metallic. Beauty/clay walk per-pixel GGX specular (height-correlated Smith visibility, Schlick Fresnel, energy-conserving diffuse) + analytic softbox environment reflections, resolve supersamples in linear HDR with SSAO and exposure, then ACES tone-map (Hill RRT+ODT fit) to sRGB; `--lighting` picks the camera-relative rig (`studio`, `sun`, `overcast`, `dramatic`). SSAO uses precomputed sample offsets, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
 
 ## Inspect and gremlin codes
 
@@ -255,8 +259,8 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 
 ## Honest limits
 
-- The renderer is a CPU rasterizer (no PBR image-based lighting, no runtime lights beyond the fixed studio rig, no shadows across transparent parts); previews are for validation and presentation, not offline film rendering.
-- Procedural textures are 10 tileable patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `checker`) chosen by name. The legacy `texture` field emits a 128 px albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` (with `mapSize` 256–2048) generates PBR albedo, tangent-space normal (OpenGL +Y-up) and packed ORM maps on authored UVs, plus tangents for normal-mapped meshes. Recipes cannot upload arbitrary image files yet, and there is no unwrap/atlas/bake step. Realistic output comes from combining maps/textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
+- The renderer is a CPU rasterizer with GGX + analytic studio environment lighting and exposure presets (`--lighting studio|sun|overcast|dramatic`), but no HDRI/image-based lighting or runtime scene lights, and no shadows across transparent parts; previews are for validation and presentation, not offline film rendering.
+- Procedural textures are 16 tileable patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `skin`, `nylon`, `ripstop`, `denim`, `rubber`, `camo`, `checker`) chosen by name, plus 17 pure-code `materialPreset()` character/gear materials. The legacy `texture` field emits a 128 px albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` (with `mapSize` 256–2048) generates PBR albedo, tangent-space normal (OpenGL +Y-up) and packed ORM maps on authored UVs, plus tangents for normal-mapped meshes. Recipes cannot upload arbitrary image files yet, and there is no unwrap/atlas/bake step. Realistic output comes from combining maps/textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux and Apple Silicon (Windows and Intel macOS: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
 - Scope for v0.3.0 is static geometry, materials, shape ops/deformers and skeletal rigging/skinning. Keyframe animation, morph targets, external texture files and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.

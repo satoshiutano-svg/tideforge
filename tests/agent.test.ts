@@ -893,7 +893,7 @@ test("CLI renders multiple previews in parallel and lists them in manifest/repor
     assert.equal(manifest.files.diagnostics, "diagnostics.png");
     assert.equal(manifest.files.report, "report.json");
     assert.deepEqual(manifest.views.map((v: any) => v.name), ["hero", "closeup", "low"]);
-    assert.equal(manifest.views[0].fov, 30);
+    assert.equal(manifest.views[0].fov, 32);
     const report = JSON.parse(fs.readFileSync(path.join(out, "report.json"), "utf8"));
     assert.equal(report.schema, "tideforge.report/1");
     assert.ok(report.timingsMs.preview > 0);

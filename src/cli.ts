@@ -15,7 +15,7 @@ import {
   renderViewsTileWorker,
   viewsTotalSize,
 } from "./build.ts";
-import type { RenderMode } from "./render.ts";
+import { LIGHTING_PRESETS, type LightingPreset, type RenderMode } from "./render.ts";
 import { FORMAT_NAMES, GENERATOR, type FormatName } from "./formats.ts";
 import {
   type Comparison,
@@ -82,6 +82,8 @@ BUILD OPTIONS
   --hero-size N          Hero edge in pixels (default 1024, fast 512)
   --sheet-tile WxH       Preview tile size (default 560x400)
   --no-ssao              Disable ambient occlusion in beauty previews
+  --lighting NAME        Lighting preset: studio, sun, overcast, dramatic
+  --exposure N           Exposure multiplier 0.05-8 (default 1)
   --home DIR             Lessons store dir (default ~/.tideforge, or TIDEFORGE_HOME)
   -q, --quiet            Suppress stdout (exit code only)
 
@@ -94,6 +96,8 @@ VIEW OPTIONS
   --mode MODE            beauty,wireframe,normals,albedo,uv,clay (default beauty)
   --out DIR              Output dir (default out/<name>)
   --no-ground            No studio ground/shadow in beauty mode
+  --lighting NAME        Lighting preset: studio, sun, overcast, dramatic
+  --exposure N           Exposure multiplier 0.05-8 (default 1)
   --fast                 ssaa 1 + faster PNG encoding
 
 REFS OPTIONS
@@ -161,7 +165,7 @@ interface Parsed {
 
 function parseArgv(argv: string[]): Parsed {
   const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install", "quick", "again"]);
-  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "name", "n"]);
+  const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "name", "n", "lighting", "exposure"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -206,6 +210,23 @@ function intFlag(v: string | boolean | undefined, name: string, min: number, max
   if (v === undefined) return undefined;
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) throw new UsageError(`--${name} must be an integer ${min}..${max}, got ${v}`);
+  return n;
+}
+
+function lightingFlag(v: string | boolean | undefined): LightingPreset | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string") throw new UsageError("--lighting needs a preset name");
+  const p = v.toLowerCase() as LightingPreset;
+  if (!LIGHTING_PRESETS.includes(p)) {
+    throw new UsageError(`--lighting: unknown preset "${v}" (allowed: ${LIGHTING_PRESETS.join(", ")})`);
+  }
+  return p;
+}
+
+function exposureFlag(v: string | boolean | undefined): number | undefined {
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0.05 || n > 8) throw new UsageError(`--exposure must be a number 0.05..8, got ${v}`);
   return n;
 }
 
@@ -318,6 +339,10 @@ async function cmdBuild(parsed: Parsed): Promise<number> {
   if (flags.report) opts.report = true;
   if (flags.fast) opts.fast = true;
   if (flags["no-ssao"]) opts.noSsao = true;
+  const lighting = lightingFlag(flags.lighting);
+  if (lighting !== undefined) opts.lighting = lighting;
+  const exposure = exposureFlag(flags.exposure);
+  if (exposure !== undefined) opts.exposure = exposure;
   if (typeof flags.against === "string") opts.against = flags.against;
   const ssaa = intFlag(flags.ssaa, "ssaa", 1, 4);
   if (ssaa !== undefined) opts.ssaa = ssaa;
@@ -387,6 +412,10 @@ async function cmdView(parsed: Parsed): Promise<number> {
   if (flags.fast) opts.fast = true;
   if (flags["no-ssao"]) opts.noSsao = true;
   if (flags["no-ground"]) opts.ground = false;
+  const lighting = lightingFlag(flags.lighting);
+  if (lighting !== undefined) opts.lighting = lighting;
+  const exposure = exposureFlag(flags.exposure);
+  if (exposure !== undefined) opts.exposure = exposure;
   const size = intFlag(flags.size, "size", 64, 4096);
   if (size !== undefined) opts.size = size;
   const ssaa = intFlag(flags.ssaa, "ssaa", 1, 4);
@@ -881,6 +910,10 @@ async function main(): Promise<number> {
         if (typeof parsed.flags.out === "string") opts.outDir = parsed.flags.out;
         if (parsed.flags.fast) opts.fast = true;
         if (parsed.flags["no-ssao"]) opts.noSsao = true;
+        const lighting = lightingFlag(parsed.flags.lighting);
+        if (lighting !== undefined) opts.lighting = lighting;
+        const exposure = exposureFlag(parsed.flags.exposure);
+        if (exposure !== undefined) opts.exposure = exposure;
         const ssaa = intFlag(parsed.flags.ssaa, "ssaa", 1, 4);
         if (ssaa !== undefined) opts.ssaa = ssaa;
         const heroSize = intFlag(parsed.flags["hero-size"], "hero-size", 128, 4096);
@@ -909,6 +942,10 @@ async function main(): Promise<number> {
         if (typeof parsed.flags.out === "string") opts.outDir = parsed.flags.out;
         if (parsed.flags.fast) opts.fast = true;
         if (parsed.flags["no-ssao"]) opts.noSsao = true;
+        const lighting = lightingFlag(parsed.flags.lighting);
+        if (lighting !== undefined) opts.lighting = lighting;
+        const exposure = exposureFlag(parsed.flags.exposure);
+        if (exposure !== undefined) opts.exposure = exposure;
         const ssaa = intFlag(parsed.flags.ssaa, "ssaa", 1, 4);
         if (ssaa !== undefined) opts.ssaa = ssaa;
         await renderViewsTileWorker(recipe, index, tileSize, opts);

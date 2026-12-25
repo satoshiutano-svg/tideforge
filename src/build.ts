@@ -22,6 +22,7 @@ import type { Rgb } from "./core.ts";
 import * as coreRuntime from "./core.ts";
 import * as geometryRuntime from "./geometry.ts";
 import * as mapsRuntime from "./maps.ts";
+import * as materialsRuntime from "./materials.ts";
 import * as meshOpsRuntime from "./mesh-ops.ts";
 import * as deformersRuntime from "./deformers.ts";
 import * as kitsRuntime from "./kits.ts";
@@ -47,6 +48,7 @@ import {
   snapshotFromAsset,
 } from "./diagnose.ts";
 import {
+  LIGHTING_PRESETS,
   encodePng,
   renderAscii,
   renderDiagnosticSheet,
@@ -58,7 +60,9 @@ import {
   renderViewsSheet,
   renderViewsTile,
   viewsTileSize,
+  type LightingPreset,
   type RenderMode,
+  type RenderStyle,
   type RenderedImage,
   type ViewOptions,
 } from "./render.ts";
@@ -88,6 +92,10 @@ export interface BuildOptions {
   fast?: boolean;
   /** Disable screen-space ambient occlusion in beauty previews. */
   noSsao?: boolean;
+  /** Lighting preset for beauty/clay previews (default "studio"). */
+  lighting?: LightingPreset;
+  /** Exposure multiplier before ACES tone mapping (default 1). */
+  exposure?: number;
   /** Preview width for diagnostics/hero overrides. */
   previewWidth?: number;
   previewHeight?: number;
@@ -179,7 +187,7 @@ export interface AssetManifest {
 // ---------------------------------------------------------------------------
 
 const RECIPE_RUNTIME: Record<string, unknown> = {
-  ...coreRuntime, ...geometryRuntime, ...mapsRuntime,
+  ...coreRuntime, ...geometryRuntime, ...mapsRuntime, ...materialsRuntime,
   ...meshOpsRuntime, ...deformersRuntime, ...kitsRuntime,
 };
 
@@ -343,11 +351,15 @@ export function renderPreviewToFile(
   const ssaa = Math.max(1, Math.min(4, Math.round(opts.ssaa ?? (fast ? 1 : 2))));
   const ssao = !opts.noSsao;
   const pngLevel = fast ? 1 : 4;
+  const style: RenderStyle = {
+    ...(opts.lighting !== undefined ? { lighting: opts.lighting } : {}),
+    ...(opts.exposure !== undefined ? { exposure: opts.exposure } : {}),
+  };
   if (kind === "views") {
-    const views = renderViewsSheet(asset, { totalSize: viewsTotalSize(opts), ssaa, ssao });
+    const views = renderViewsSheet(asset, { totalSize: viewsTotalSize(opts), ssaa, ssao, ...style });
     fs.writeFileSync(path.join(outDir, PREVIEW_FILES.views), encodePng(views.width, views.height, views.rgba, pngLevel));
   } else if (kind === "hero") {
-    const hero = renderHero(asset, { size: opts.heroSize ?? (fast ? 512 : 1024), ssaa: opts.heroSsaa ?? ssaa, ssao });
+    const hero = renderHero(asset, { size: opts.heroSize ?? (fast ? 512 : 1024), ssaa: opts.heroSsaa ?? ssaa, ssao, ...style });
     fs.writeFileSync(path.join(outDir, PREVIEW_FILES.hero), encodePng(hero.width, hero.height, hero.rgba, pngLevel));
   } else if (kind === "sheet") {
     const [tw, th] = opts.sheetTile ?? (fast ? [420, 300] : [560, 400]);
@@ -357,6 +369,7 @@ export function renderPreviewToFile(
       ssaa,
       glbBytes,
       ssao,
+      ...style,
     });
     fs.writeFileSync(path.join(outDir, PREVIEW_FILES.sheet), encodePng(sheet.width, sheet.height, sheet.rgba, pngLevel));
   } else {
@@ -434,6 +447,8 @@ async function spawnPreviewChild(recipePath: string, kind: PreviewKind, outDir: 
   if (opts.heroSsaa !== undefined) args.push("--hero-ssaa", String(opts.heroSsaa));
   if (opts.heroSize !== undefined) args.push("--hero-size", String(opts.heroSize));
   if (opts.noSsao) args.push("--no-ssao");
+  if (opts.lighting !== undefined) args.push("--lighting", opts.lighting);
+  if (opts.exposure !== undefined) args.push("--exposure", String(opts.exposure));
   if (opts.sheetTile) args.push("--sheet-tile", `${opts.sheetTile[0]}x${opts.sheetTile[1]}`);
   const res = await spawnWorker(args);
   return { kind, ok: res.ok, ms: res.ms };
@@ -453,7 +468,11 @@ export async function renderViewsTileWorker(
   const outDir = path.resolve(opts.outDir ?? path.join(process.cwd(), "out", asset.name));
   fs.mkdirSync(outDir, { recursive: true });
   const started = performance.now();
-  const tile = renderViewsTile(prepareScene(asset), index, tileSize, ssaa, 30, !opts.noSsao);
+  const style: RenderStyle = {
+    ...(opts.lighting !== undefined ? { lighting: opts.lighting } : {}),
+    ...(opts.exposure !== undefined ? { exposure: opts.exposure } : {}),
+  };
+  const tile = renderViewsTile(prepareScene(asset), index, tileSize, ssaa, 30, !opts.noSsao, style);
   const file = path.join(outDir, `views_tile_${index}.rgba`);
   fs.writeFileSync(file, tile.rgba);
   return { file, timeMs: Math.round(performance.now() - started) };
@@ -475,6 +494,8 @@ async function renderViewsParallel(
     const jobs = [0, 1, 2, 3].map((i) => {
       const args = ["__views_tile", recipePath, String(i), "--tile-size", String(tileSize), "--out", tmpDir, "--ssaa", String(ssaa)];
       if (opts.noSsao) args.push("--no-ssao");
+      if (opts.lighting !== undefined) args.push("--lighting", opts.lighting);
+      if (opts.exposure !== undefined) args.push("--exposure", String(opts.exposure));
       return spawnWorker(args);
     });
     const results = await Promise.all(jobs);
@@ -751,6 +772,10 @@ export interface CustomViewOptions {
   noSsao?: boolean;
   /** Draw the studio ground + cast shadow in beauty mode (default true). */
   ground?: boolean;
+  /** Lighting preset for beauty/clay views (default "studio"). */
+  lighting?: LightingPreset;
+  /** Exposure multiplier before ACES tone mapping (default 1). */
+  exposure?: number;
 }
 
 export interface CustomViewFile {
@@ -786,9 +811,19 @@ export async function renderCustomViews(recipePath: string, opts: CustomViewOpti
   const ssaa = Math.max(1, Math.min(4, Math.round(opts.ssaa ?? (fast ? 1 : 2))));
   const mode: RenderMode = opts.mode ?? "beauty";
   if (!VIEW_MODES.includes(mode)) throw new Error(`unknown mode "${mode}" (allowed: ${VIEW_MODES.join(", ")})`);
+  if (opts.lighting !== undefined && !LIGHTING_PRESETS.includes(opts.lighting)) {
+    throw new Error(`unknown lighting preset "${String(opts.lighting)}" (allowed: ${LIGHTING_PRESETS.join(", ")})`);
+  }
+  if (opts.exposure !== undefined && (!Number.isFinite(opts.exposure) || opts.exposure <= 0)) {
+    throw new Error(`exposure must be a positive finite number, got ${String(opts.exposure)}`);
+  }
   const pngLevel = fast ? 1 : 4;
   const prepared = prepareScene(asset);
   const files: CustomViewFile[] = [];
+  const style: RenderStyle = {
+    ...(opts.lighting !== undefined ? { lighting: opts.lighting } : {}),
+    ...(opts.exposure !== undefined ? { exposure: opts.exposure } : {}),
+  };
 
   const writeOne = (file: string, viewOpts: ViewOptions, meta: { azimuth?: number; elevation?: number; camera?: string }): void => {
     const s = performance.now();
@@ -817,6 +852,7 @@ export async function renderCustomViews(recipePath: string, opts: CustomViewOpti
         ground: opts.ground !== false && mode === "beauty",
         shadow: opts.ground !== false && mode === "beauty",
         mode,
+        ...style,
       },
       { camera: view.name },
     );
@@ -842,6 +878,7 @@ export async function renderCustomViews(recipePath: string, opts: CustomViewOpti
           ground: opts.ground !== false && mode === "beauty",
           shadow: opts.ground !== false && mode === "beauty",
           mode,
+          ...style,
         },
         { azimuth, elevation },
       );

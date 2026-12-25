@@ -37,7 +37,7 @@ export default defineAsset({
 
 Tideforge is built for **realistic, textured PBR assets**, not flat-colored toys. The embedded skills enforce these habits; follow them in every recipe:
 
-1. **Texture every major surface by default.** Use `wood | metal | fabric | stone | brick | concrete | rust | leather | paint`. Leave flat color only for glass, emissive, rubber and tiny parts. Reuse texture kinds across palette keys to keep GLB bytes reasonable.
+1. **Texture every major surface by default.** Use `wood | metal | fabric | stone | brick | concrete | rust | leather | paint | skin | nylon | ripstop | denim | rubber | camo`. Leave flat color only for glass, emissive and tiny parts. Prefer `materialPreset("camo" | "steel" | "brass" | "leather" | ...)` (17 built-in character/gear materials with maps) or reuse texture kinds across palette keys to keep GLB bytes reasonable.
 2. **Use honest PBR values.** Real metals `metallic 0.85–0.95`; wood, stone, brick, concrete, fabric, leather, rubber, plastic, ceramic, glass `0–0.05`; painted metal `0.0–0.2`. Roughness: polished `0.05–0.3`, brushed/paint `0.3–0.5`, wood `0.65–0.85`, masonry `0.8–0.92`, fabric/leather/rubber `0.7–0.95`.
 3. **Model real forms, not a blockout.** Bevel boxes larger than 20 cm (`0.01–0.03`), split big slabs into panels with seams, add thickness, rims, lips, trim, fasteners, straps, vents and wear. Use muted reference-sampled colors and 4–8 palette keys.
 4. **Use references, then do a realism pass.** Fetch/view 4 real reference photos as one numbered 2K `refs.png` sheet (`tideforge refs`; rerun with `--again` for a fresh batch if weak) or use your own tools, study materials and detail close-ups, compare against `views.png`, fix the biggest mismatch, then spend one dedicated pass on textures, secondary forms and hardware.
@@ -123,10 +123,11 @@ All operations take a `Geometry`, never mutate the input and return a fresh `Geo
 
 `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps?, mapSize? }`
 
-- Texture kinds: `"wood" | "metal" | "fabric" | "stone" | "brick" | "concrete" | "rust" | "leather" | "paint" | "checker"` (`checker` is for diagnostics).
+- Texture kinds: `"wood" | "metal" | "fabric" | "stone" | "brick" | "concrete" | "rust" | "leather" | "paint" | "skin" | "nylon" | "ripstop" | "denim" | "rubber" | "camo" | "checker"` (`checker` is for diagnostics).
+- Material presets: `materialPreset(name, overrides?)` returns a fresh ready-to-use material; names are `skin`, `skinDark`, `nylon`, `ripstop`, `camo` (multi-zone woodland albedo from `camo` albedo map), `denim`, `leather`, `leatherBlack`, `rubber`, `polymer`, `gunmetal`, `steel`, `brass`, `wornMetal`, `glass`, `canvas`, `mud`. `MATERIAL_PRESETS` / `MATERIAL_PRESET_NAMES` expose the library; presets resolve and dedupe like inline palette objects.
 - `texture`: legacy 128×128 embedded greyscale albedo PNG multiplied by the material color, sampled on authored UVs (1 UV unit = 1 m; `TEXCOORD_0` is exported for every mesh).
 - `maps: { albedo?: kind, normal?: kind, orm?: kind, normalScale?: number }`: opt into generated PBR maps, size from `mapSize` `256 | 512 | 1024 | 2048` (default 256); `normalScale` must be `≥ 0` (default 1). If both `texture` and `maps.albedo` are set, `maps.albedo` wins.
-  - `albedo` → `baseColorTexture`: deterministic grayscale pattern multiplied by the material color.
+  - `albedo` → `baseColorTexture`: deterministic monochrome pattern multiplied by the material color (`camo` is the exception: its albedo map carries four woodland colour zones).
   - `normal` → `normalTexture` (tangent space, OpenGL/glTF +Y-up green, `normalScale`); meshes for normal-mapped materials export `TANGENT` (`VEC4`) alongside `TEXCOORD_0`.
   - `orm` → one packed texture used as both `occlusionTexture` and `metallicRoughnessTexture` (R ambient occlusion, G roughness, B metallic); `metallicFactor`/`roughnessFactor` are set to 1 when ORM is present. ORM is not applied to the legacy `texture`-only path.
   - PNGs are embedded in GLB/glTF and written as sidecar PNGs for `obj` export (`vt` coords, `f v/vt/vn`, MTL `map_Kd`/`norm`/`map_Pr`). Textures are deduplicated per kind + channel + size, so reusing kinds keeps files small.

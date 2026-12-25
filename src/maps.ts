@@ -32,7 +32,43 @@ const PARAMS: Record<TextureKind, KindMapParams> = {
   leather: { lo: 0.55, hi: 1.0, strength: 2.0, ao: [0.8, 1], rough: [0.4, 0.68], metal: 0 },
   paint: { lo: 0.86, hi: 1.0, strength: 0.6, ao: [0.96, 1], rough: [0.18, 0.34], metal: 0 },
   checker: { lo: 0.58, hi: 0.84, strength: 2.5, ao: [0.9, 1], rough: [0.5, 0.75], metal: 0 },
+  skin: { lo: 0.55, hi: 1.0, strength: 1.1, ao: [0.9, 1], rough: [0.4, 0.62], metal: 0 },
+  nylon: { lo: 0.58, hi: 1.0, strength: 2.0, ao: [0.84, 1], rough: [0.58, 0.78], metal: 0 },
+  ripstop: { lo: 0.55, hi: 1.0, strength: 2.3, ao: [0.82, 1], rough: [0.7, 0.88], metal: 0 },
+  denim: { lo: 0.55, hi: 1.0, strength: 2.2, ao: [0.8, 1], rough: [0.76, 0.92], metal: 0 },
+  rubber: { lo: 0.6, hi: 1.0, strength: 1.9, ao: [0.86, 1], rough: [0.72, 0.9], metal: 0 },
+  camo: { lo: 0.2, hi: 0.88, strength: 1.6, ao: [0.86, 1], rough: [0.74, 0.9], metal: 0 },
 };
+
+// Woodland camo zones: olive drab, khaki, spruce and earth brown (sRGB).
+const CAMO_COLORS: Array<[number, number, number, number]> = [
+  [0.24, 93, 101, 71],
+  [0.44, 156, 139, 98],
+  [0.64, 59, 69, 54],
+  [0.84, 94, 70, 50],
+];
+
+function camoAlbedo(h: Float32Array, size: number): Uint8Array {
+  const out = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const v = h[i];
+    let best = 0;
+    let bd = 9;
+    for (let z = 0; z < CAMO_COLORS.length; z++) {
+      const d = Math.abs(v - CAMO_COLORS[z][0]);
+      if (d < bd) { bd = d; best = z; }
+    }
+    const zone = CAMO_COLORS[best];
+    // Subtle yarn grain inside each colour field (height offset is +/- 0.025).
+    const grain = 1 + (v - zone[0]) * 3.2;
+    const o = i * 4;
+    out[o] = Math.max(0, Math.min(255, Math.round(zone[1] * grain)));
+    out[o + 1] = Math.max(0, Math.min(255, Math.round(zone[2] * grain)));
+    out[o + 2] = Math.max(0, Math.min(255, Math.round(zone[3] * grain)));
+    out[o + 3] = 255;
+  }
+  return out;
+}
 
 const heightCache = new Map<string, Float32Array>();
 
@@ -53,6 +89,7 @@ function heightField(kind: TextureKind, size: number): Float32Array {
 }
 
 function albedoFromHeight(kind: TextureKind, h: Float32Array, size: number): Uint8Array {
+  if (kind === "camo") return camoAlbedo(h, size);
   const p = PARAMS[kind];
   const out = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
@@ -71,6 +108,8 @@ function albedoFromHeight(kind: TextureKind, h: Float32Array, size: number): Uin
 
 function normalFromHeight(kind: TextureKind, h: Float32Array, size: number): Uint8Array {
   const p = PARAMS[kind];
+  // Camo is a colour-only pattern: its normals come from the underlying fabric weave.
+  const hn = kind === "camo" ? heightField("fabric", size) : h;
   const out = new Uint8Array(size * size * 4);
   const mask = size - 1;
   // Scale slope with resolution so 256 and 512 read with similar relief.
@@ -83,8 +122,8 @@ function normalFromHeight(kind: TextureKind, h: Float32Array, size: number): Uin
       const x0 = (x - 1) & mask;
       const x1 = (x + 1) & mask;
       // Sobel-like central differences for smooth, tileable normals.
-      const dx = (h[row + x1] - h[row + x0]) * slope;
-      const dy = (h[y1 + x] - h[y0 + x]) * slope;
+      const dx = (hn[row + x1] - hn[row + x0]) * slope;
+      const dy = (hn[y1 + x] - hn[y0 + x]) * slope;
       // OpenGL / glTF +Y-up green: +G points toward the top of the image (-v).
       let nx = -dx, ny = dy, nz = 1;
       const l = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
@@ -101,9 +140,11 @@ function normalFromHeight(kind: TextureKind, h: Float32Array, size: number): Uin
 
 function ormFromHeight(kind: TextureKind, h: Float32Array, size: number): Uint8Array {
   const p = PARAMS[kind];
+  // Camo colour zones should not create roughness bands: sample weave detail instead.
+  const ho = kind === "camo" ? heightField("fabric", size) : h;
   const out = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
-    const t = Math.max(0, Math.min(1, (h[i] - p.lo) / (p.hi - p.lo)));
+    const t = Math.max(0, Math.min(1, (ho[i] - p.lo) / (p.hi - p.lo)));
     const ao = p.ao[0] + (p.ao[1] - p.ao[0]) * t;
     const rough = p.rough[1] + (p.rough[0] - p.rough[1]) * t;
     const o = i * 4;

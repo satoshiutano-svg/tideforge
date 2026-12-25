@@ -379,9 +379,16 @@ export type TextureKind =
   | "rust"
   | "leather"
   | "paint"
-  | "checker";
+  | "checker"
+  | "skin"
+  | "nylon"
+  | "ripstop"
+  | "denim"
+  | "rubber"
+  | "camo";
 export const TEXTURE_KINDS: TextureKind[] = [
   "wood", "metal", "fabric", "stone", "brick", "concrete", "rust", "leather", "paint", "checker",
+  "skin", "nylon", "ripstop", "denim", "rubber", "camo",
 ];
 
 /** Procedural PBR map set (0.2a: kinds only, resolved at build time). */
@@ -510,6 +517,57 @@ export function texturePattern(kind: TextureKind, u: number, v: number): number 
     case "checker": {
       const cx = Math.floor(uu * 8), cy = Math.floor(vv * 8);
       return ((cx + cy) & 1) === 0 ? 0.84 : 0.58;
+    }
+    case "skin": {
+      // Pores, fine cross-hatched creases and soft mottling (painted onto body meshes).
+      const broad = texNoise(uu, vv, 4, 4, 211);
+      const cell = texNoise(uu, vv, 32, 32, 223);
+      const fine = texNoise(uu, vv, 72, 72, 227);
+      const pore = texNoise(uu, vv, 112, 112, 229) < 0.32 ? 0.9 : 1;
+      const crease = Math.abs(texNoise(uu, vv, 12, 12, 233) - 0.5) < 0.04 ? 0.93 : 1;
+      return (0.64 + 0.2 * broad + 0.1 * cell + 0.08 * fine) * pore * crease;
+    }
+    case "nylon": {
+      // Dense ballistic plain weave: 64 threads per tile with alternating over/under relief.
+      const cu = uu * TAU * 64, cv = vv * TAU * 64;
+      const warp = Math.sin(cu), weft = Math.sin(cv);
+      const weave = 0.5 + 0.24 * (warp + weft) + 0.26 * warp * weft;
+      const yarn = texNoise(uu, vv, 8, 32, 311) * 0.5 + texNoise(uu, vv, 32, 8, 313) * 0.5;
+      return 0.6 + 0.3 * weave + 0.12 * yarn;
+    }
+    case "ripstop": {
+      // Fine weave interrupted by a raised reinforcement grid every 8 threads (~2.5 cm).
+      const cu = uu * TAU * 56, cv = vv * TAU * 56;
+      const warp = Math.sin(cu), weft = Math.sin(cv);
+      const weave = 0.5 + 0.25 * (warp + weft) + 0.25 * warp * weft;
+      const gu = Math.abs(((uu * 8) % 1 + 1) % 1 - 0.5);
+      const gv = Math.abs(((vv * 8) % 1 + 1) % 1 - 0.5);
+      const grid = gu > 0.415 || gv > 0.415 ? 0.13 : 0;
+      const slub = texNoise(uu, vv, 12, 12, 317);
+      return 0.58 + 0.26 * weave + 0.1 * slub + grid;
+    }
+    case "denim": {
+      // Indigo twill: diagonal 2/1 ribs with slubbed weft yarns.
+      const diagonal = 0.5 + 0.5 * Math.sin((uu + vv) * TAU * 40);
+      const weft = 0.5 + 0.5 * Math.sin(vv * TAU * 80);
+      const slub = texNoise(uu, vv, 24, 4, 331) * 0.65 + texNoise(uu, vv, 4, 24, 337) * 0.35;
+      return 0.56 + 0.18 * diagonal + 0.12 * weft + 0.16 * slub;
+    }
+    case "rubber": {
+      // Matte moulded rubber: pebbled stipple over soft low-frequency undulation.
+      const n = texNoise(uu, vv, 64, 64, 341) * 0.55 + texNoise(uu, vv, 24, 24, 343) * 0.3 + texNoise(uu, vv, 6, 6, 347) * 0.15;
+      return 0.62 + 0.34 * n;
+    }
+    case "camo": {
+      // Four-zone woodland camouflage (zone height; colour bands resolved in maps.ts).
+      const n1 = texNoise(uu, vv, 3, 3, 271) * 0.62 + texNoise(uu, vv, 6, 6, 277) * 0.38;
+      const n2 = texNoise(uu, vv, 3, 3, 281) * 0.62 + texNoise(uu, vv, 6, 6, 283) * 0.38;
+      const fine = texNoise(uu, vv, 32, 32, 293);
+      let zone = 0.24;
+      if (n1 > 0.56 && n2 < 0.62) zone = 0.44;
+      if (n2 > 0.55 && n1 < 0.6) zone = 0.64;
+      if (n1 < 0.44 && n2 < 0.48) zone = 0.84;
+      return zone + (fine - 0.5) * 0.05;
     }
   }
 }

@@ -1,10 +1,12 @@
 // Software preview renderer: z-buffered triangle rasterizer with per-pixel
-// Blinn-Phong + hemisphere lighting, ACES tone mapping, supersampling,
-// analytic studio ground with soft planar cast shadow, a labelled six-view
-// turnaround sheet, and a clean embedded typeface. Zero GPU, zero native deps.
+// GGX PBR shading (Smith visibility, Schlick Fresnel, energy-conserving
+// diffuse, analytic studio environment reflections, lighting presets),
+// linear-space resolve with ACES tone mapping, supersampling, analytic studio
+// ground with soft planar cast shadow, a labelled six-view turnaround sheet,
+// and a clean embedded typeface. Zero GPU, zero native deps.
 
 import { deflateSync } from "node:zlib";
-import { type Rgb, type Bounds, type CompiledAsset, type Mat4, type ResolvedMaterial, type TextureKind, DEG, type Vec3, applyNormalMatrix, computeBoneWorldMatrices, cross, mat4Multiply, normalize, parseColor, texturePattern, transformDirection, transformPoint } from "./core.ts";
+import { type Rgb, type Bounds, type CompiledAsset, type Mat4, type ResolvedMaterial, type TextureKind, DEG, type Vec3, applyNormalMatrix, computeBoneWorldMatrices, cross, mat4Multiply, normalize, parseColor, srgbToLinear, texturePattern, transformDirection, transformPoint } from "./core.ts";
 import { ensureGeometryUv } from "./geometry.ts";
 import { getMapData } from "./maps.ts";
 import {
@@ -48,8 +50,6 @@ interface RenderMaterial {
   f0r: number;
   f0g: number;
   f0b: number;
-  power: number;
-  specNorm: number;
   er: number;
   eg: number;
   eb: number;
@@ -59,20 +59,9 @@ interface RenderMaterial {
   ormMap: MapTex | null;
   mapSize: number;
   normalScale: number;
-  specLuts: Float32Array[] | null;
-  /** Precomputed x^power * specNorm table (1024 steps) for cheap specular. */
-  specLut: Float32Array;
 }
 
-const SPEC_LUT_N = 1024;
-
-function makeSpecLut(power: number, specNorm: number): Float32Array {
-  const lut = new Float32Array(SPEC_LUT_N);
-  for (let i = 1; i < SPEC_LUT_N; i++) {
-    lut[i] = Math.pow(i / (SPEC_LUT_N - 1), power) * specNorm;
-  }
-  return lut;
-}
+const PI = Math.PI;
 
 const SRGB_TO_LINEAR = new Float32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -154,15 +143,6 @@ function sampleMapTex(tex: MapTex, level: number, u: number, v: number, out: Flo
   }
 }
 
-function sampleSpecLut(lut: Float32Array, ndh: number): number {
-  if (ndh <= 0) return 0;
-  const x = ndh >= 1 ? SPEC_LUT_N - 1.001 : ndh * (SPEC_LUT_N - 1);
-  const i = x | 0;
-  return lut[i] + (lut[i + 1] - lut[i]) * (x - i);
-}
-
-const CLAY_SPEC_LUT = makeSpecLut(20, 1.75);
-
 export interface PreparedScene {
   asset: CompiledAsset;
   parts: RenderPart[];
@@ -172,6 +152,10 @@ export interface PreparedScene {
 }
 
 export type RenderMode = "beauty" | "wireframe" | "normals" | "albedo" | "uv" | "clay";
+
+/** Preview lighting presets: neutral studio, warm golden-hour sun, soft overcast, low-key dramatic. */
+export type LightingPreset = "studio" | "sun" | "overcast" | "dramatic";
+export const LIGHTING_PRESETS: LightingPreset[] = ["studio", "sun", "overcast", "dramatic"];
 
 export interface ViewOptions {
   width: number;
@@ -186,6 +170,10 @@ export interface ViewOptions {
   background?: string;
   /** Shading mode: beauty (default) or diagnostic (wireframe/normals/albedo/uv/clay). */
   mode?: RenderMode;
+  /** Light rig for beauty/clay previews (default "studio"). */
+  lighting?: LightingPreset;
+  /** Exposure multiplier applied before ACES tone mapping (default 1). */
+  exposure?: number;
   /** Output alpha 0 where no geometry is hit (for ASCII / cutouts). */
   transparent?: boolean;
   /** Wireframe line width in render pixels (scaled with ssaa when omitted). */
@@ -201,22 +189,9 @@ export interface ViewOptions {
 }
 
 function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
-  const power = Math.min(256, Math.max(2, 2 / Math.pow(m.roughness, 4) - 2));
   const [r, g, b] = m.linear;
   const [sr, sg, sb] = parseColor(m.colorHex);
   const e = m.emissiveLinear;
-  const albedoMap = m.maps.albedo ? getMapTex(m.maps.albedo, "albedo", m.mapSize) : null;
-  const normalMap = m.maps.normal ? getMapTex(m.maps.normal, "normal", m.mapSize) : null;
-  const ormMap = m.maps.orm ? getMapTex(m.maps.orm, "orm", m.mapSize) : null;
-  let specLuts: Float32Array[] | null = null;
-  if (ormMap) {
-    specLuts = [];
-    for (let i = 0; i < 16; i++) {
-      const rg = Math.max(0.04, i / 15);
-      const pw = Math.min(256, Math.max(2, 2 / Math.pow(rg, 4) - 2));
-      specLuts.push(makeSpecLut(pw, Math.min(10, Math.max(0.6, (pw + 8) / 16))));
-    }
-  }
   return {
     doubleSided: m.doubleSided,
     r,
@@ -230,19 +205,15 @@ function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
     f0r: 0.04 + (r - 0.04) * m.metallic,
     f0g: 0.04 + (g - 0.04) * m.metallic,
     f0b: 0.04 + (b - 0.04) * m.metallic,
-    power,
-    specNorm: Math.min(10, Math.max(0.6, (power + 8) / 16)),
     er: e ? e[0] * m.emissiveStrength : 0,
     eg: e ? e[1] * m.emissiveStrength : 0,
     eb: e ? e[2] * m.emissiveStrength : 0,
     tex: m.texture,
-    albedoMap,
-    normalMap,
-    ormMap,
+    albedoMap: m.maps.albedo ? getMapTex(m.maps.albedo, "albedo", m.mapSize) : null,
+    normalMap: m.maps.normal ? getMapTex(m.maps.normal, "normal", m.mapSize) : null,
+    ormMap: m.maps.orm ? getMapTex(m.maps.orm, "orm", m.mapSize) : null,
     mapSize: m.mapSize,
     normalScale: m.maps.normalScale,
-    specLuts,
-    specLut: makeSpecLut(power, Math.min(10, Math.max(0.6, (power + 8) / 16))),
   };
 }
 
@@ -400,34 +371,148 @@ export function prepareScene(asset: CompiledAsset): PreparedScene {
 }
 
 // ---------------------------------------------------------------------------
-// Tone mapping (ACES filmic -> sRGB) as a LUT
+// Tone mapping: ACES RRT+ODT fit (Stephen Hill) -> sRGB display values
 // ---------------------------------------------------------------------------
 
-const TL_SCALE = 2048;
-const TL_MAX = 8;
-const TL_LUT = new Float32Array(TL_SCALE * TL_MAX + 2);
-for (let i = 0; i < TL_LUT.length; i++) {
-  const x = i / TL_SCALE;
-  const a = x * (2.51 * x + 0.03);
-  const b = x * (2.43 * x + 0.59) + 0.14;
-  let c = a / b;
-  if (c < 0) c = 0;
-  if (c > 1) c = 1;
-  TL_LUT[i] = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+const SRGB_ENC_LUT = new Float32Array(4097);
+for (let i = 0; i <= 4096; i++) {
+  const c = i / 4096;
+  SRGB_ENC_LUT[i] = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
 
-function toneSrgb(x: number): number {
+function encodeSrgbUnit(x: number): number {
   if (x <= 0) return 0;
-  const f = x * TL_SCALE;
-  if (f >= TL_MAX * TL_SCALE) return 1;
+  if (x >= 1) return 1;
+  const f = x * 4096;
   const i = f | 0;
-  return TL_LUT[i] + (TL_LUT[i + 1] - TL_LUT[i]) * (f - i);
+  return SRGB_ENC_LUT[i] + (SRGB_ENC_LUT[i + 1] - SRGB_ENC_LUT[i]) * (f - i);
+}
+
+function acesRrtOdt(v: number): number {
+  const a = v * (v + 0.0245786) - 0.000090537;
+  const b = v * (0.983729 * v + 0.432951) + 0.238081;
+  return a / b;
+}
+
+const toneOut = new Float32Array(3);
+
+/** Linear HDR RGB -> display-space sRGB [0,1] via exposure + ACES fit. */
+function toneMapLinear(r: number, g: number, b: number, exposure: number, out: Float32Array): void {
+  r = r > 0 ? r * exposure : 0;
+  g = g > 0 ? g * exposure : 0;
+  b = b > 0 ? b * exposure : 0;
+  // Input matrix: sRGB linear -> ACES AP1.
+  const ir = 0.59719 * r + 0.35458 * g + 0.04823 * b;
+  const ig = 0.076 * r + 0.90834 * g + 0.01566 * b;
+  const ib = 0.0284 * r + 0.13383 * g + 0.83777 * b;
+  const fr = acesRrtOdt(ir), fg = acesRrtOdt(ig), fb = acesRrtOdt(ib);
+  // Output matrix: ACES AP1 -> sRGB linear.
+  const or = 1.60475 * fr - 0.53108 * fg - 0.07367 * fb;
+  const og = -0.10208 * fr + 1.10813 * fg - 0.00605 * fb;
+  const ob = -0.00327 * fr - 0.07276 * fg + 1.07602 * fb;
+  out[0] = encodeSrgbUnit(or);
+  out[1] = encodeSrgbUnit(og);
+  out[2] = encodeSrgbUnit(ob);
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
+
+// ---------------------------------------------------------------------------
+// Lighting presets (camera-relative rigs)
+// ---------------------------------------------------------------------------
+
+interface RigLight {
+  /** Direction in camera basis (right, up, forward). */
+  dir: [number, number, number];
+  /** Linear light colour * intensity. */
+  color: [number, number, number];
+}
+
+interface LightingRigDef {
+  key: RigLight;
+  fill: RigLight;
+  rim: RigLight;
+  /** Hemisphere diffuse ambient (linear). */
+  sky: [number, number, number];
+  ground: [number, number, number];
+  /** Analytic environment dome for reflections (linear). */
+  envSky: [number, number, number];
+  envHorizon: [number, number, number];
+  envGround: [number, number, number];
+  /** Strength of the key/fill/rim softbox panels in the environment. */
+  envKey: number;
+  envFill: number;
+  envRim: number;
+  exposure: number;
+  /** Planar shadow blur scale (1 = studio). */
+  shadowSoft: number;
+}
+
+const LIGHTING_RIGS: Record<LightingPreset, LightingRigDef> = {
+  studio: {
+    key: { dir: [-0.5, 0.86, -0.58], color: [2.3, 2.17, 1.97] },
+    fill: { dir: [0.82, 0.22, -0.34], color: [0.34, 0.42, 0.57] },
+    rim: { dir: [-0.26, 0.5, 0.86], color: [0.96, 1.19, 1.45] },
+    sky: [0.145, 0.19, 0.26],
+    ground: [0.11, 0.085, 0.065],
+    envSky: [0.34, 0.42, 0.56],
+    envHorizon: [0.52, 0.48, 0.43],
+    envGround: [0.12, 0.1, 0.08],
+    envKey: 0.42,
+    envFill: 0.5,
+    envRim: 0.45,
+    exposure: 1,
+    shadowSoft: 1,
+  },
+  sun: {
+    key: { dir: [-0.68, 0.62, -0.42], color: [3.2, 2.5, 1.75] },
+    fill: { dir: [0.78, 0.3, -0.5], color: [0.36, 0.5, 0.74] },
+    rim: { dir: [0.36, 0.4, 0.86], color: [1.35, 0.82, 0.46] },
+    sky: [0.16, 0.19, 0.27],
+    ground: [0.15, 0.1, 0.065],
+    envSky: [0.36, 0.46, 0.64],
+    envHorizon: [0.78, 0.55, 0.34],
+    envGround: [0.16, 0.11, 0.075],
+    envKey: 0.45,
+    envFill: 0.45,
+    envRim: 0.4,
+    exposure: 0.92,
+    shadowSoft: 1.15,
+  },
+  overcast: {
+    key: { dir: [-0.28, 0.9, -0.32], color: [1.75, 1.82, 1.9] },
+    fill: { dir: [0.6, 0.45, -0.5], color: [0.68, 0.75, 0.84] },
+    rim: { dir: [-0.5, 0.45, 0.75], color: [0.58, 0.64, 0.72] },
+    sky: [0.23, 0.26, 0.31],
+    ground: [0.16, 0.155, 0.15],
+    envSky: [0.55, 0.6, 0.68],
+    envHorizon: [0.5, 0.52, 0.55],
+    envGround: [0.17, 0.16, 0.15],
+    envKey: 0.25,
+    envFill: 0.3,
+    envRim: 0.25,
+    exposure: 0.98,
+    shadowSoft: 1.7,
+  },
+  dramatic: {
+    key: { dir: [-0.78, 0.5, -0.38], color: [3.5, 3.0, 2.35] },
+    fill: { dir: [0.85, 0.15, -0.2], color: [0.1, 0.16, 0.3] },
+    rim: { dir: [0.3, 0.42, 0.85], color: [0.95, 1.65, 2.4] },
+    sky: [0.065, 0.085, 0.13],
+    ground: [0.045, 0.038, 0.032],
+    envSky: [0.2, 0.28, 0.42],
+    envHorizon: [0.3, 0.26, 0.24],
+    envGround: [0.06, 0.05, 0.045],
+    envKey: 0.42,
+    envFill: 0.3,
+    envRim: 0.5,
+    exposure: 1,
+    shadowSoft: 0.85,
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Camera
@@ -569,6 +654,7 @@ function buildShadowBuffer(
   h: number,
   lightDir: Vec3,
   groundY: number,
+  softness = 1,
 ): ShadowMap {
   // Soft shadows are low-frequency, so rasterize/blur at reduced resolution
   // (4x fewer pixels on each axis for large frames) and bilinear-upsample later.
@@ -650,8 +736,8 @@ function buildShadowBuffer(
   }
   // Two-scale separable blur: a tight core anchors the object to the floor
   // (contact shadow) and a wide halo gives a soft studio penumbra.
-  const rTight = Math.max(0, Math.round((w * 0.0022) / div));
-  const rWide = Math.max(1, Math.round((w * 0.0105) / div));
+  const rTight = Math.max(0, Math.round((w * 0.0022 * softness) / div));
+  const rWide = Math.max(1, Math.round((w * 0.0105 * softness) / div));
   const tmp = new Float32Array(sw * sh);
   const tight = new Float32Array(sw * sh);
   boxBlurH(buf, tmp, sw, sh, rTight);
@@ -873,25 +959,34 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   const largest = Math.max(prepared.bounds.size[0], prepared.bounds.size[1], prepared.bounds.size[2]);
   const groundY = prepared.bounds.min[1] - Math.max(1e-4, largest * 1e-4);
 
-  // Camera-relative lighting rig.
+  // Lighting preset: camera-relative three-point rig + analytic environment dome.
+  const presetName = (opts.lighting ?? "studio") as LightingPreset;
+  const rig = LIGHTING_RIGS[presetName];
+  if (!rig) throw new Error(`unknown lighting preset "${String(presetName)}" (allowed: ${LIGHTING_PRESETS.join(", ")})`);
+  if (opts.exposure !== undefined && (!Number.isFinite(opts.exposure) || opts.exposure <= 0)) {
+    throw new Error(`exposure must be a positive finite number, got ${String(opts.exposure)}`);
+  }
+  const exposure = rig.exposure * (opts.exposure ?? 1);
   const [fx, fy, fz] = camera.forward;
   const [rx, ry, rz] = camera.right;
   const [ux, uy, uz] = camera.up;
   const lightDir = (a: number, b: number, c: number): Vec3 =>
     normalize([rx * a + ux * b + fx * c, ry * a + uy * b + fy * c, rz * a + uz * b + fz * c]);
-  const keyDir = lightDir(-0.5, 0.86, -0.58);
-  const fillDir = lightDir(0.82, 0.22, -0.34);
-  const rimDir = lightDir(-0.26, 0.5, 0.86);
+  const keyDir = lightDir(rig.key.dir[0], rig.key.dir[1], rig.key.dir[2]);
+  const fillDir = lightDir(rig.fill.dir[0], rig.fill.dir[1], rig.fill.dir[2]);
+  const rimDir = lightDir(rig.rim.dir[0], rig.rim.dir[1], rig.rim.dir[2]);
   const kDx = keyDir[0], kDy = keyDir[1], kDz = keyDir[2];
   const fDx = fillDir[0], fDy = fillDir[1], fDz = fillDir[2];
   const rDx = rimDir[0], rDy = rimDir[1], rDz = rimDir[2];
-  const keyR = 1.0 * 2.3, keyG = 0.945 * 2.3, keyB = 0.855 * 2.3;
-  const fillR = 0.58 * 0.58, fillG = 0.72 * 0.58, fillB = 0.98 * 0.58;
-  const rimR = 0.66 * 1.45, rimG = 0.82 * 1.45, rimB = 1.0 * 1.45;
+  const keyR = rig.key.color[0], keyG = rig.key.color[1], keyB = rig.key.color[2];
+  const fillR = rig.fill.color[0], fillG = rig.fill.color[1], fillB = rig.fill.color[2];
+  const rimR = rig.rim.color[0], rimG = rig.rim.color[1], rimB = rig.rim.color[2];
+  const lDX = [kDx, fDx, rDx], lDY = [kDy, fDy, rDy], lDZ = [kDz, fDz, rDz];
+  const lCR = [keyR, fillR, rimR], lCG = [keyG, fillG, rimG], lCB = [keyB, fillB, rimB];
 
   // Backdrop + shadow.
   const shadowOn = mode === "beauty" && opts.ground !== false && opts.shadow !== false && kDy > 0.08;
-  const shadow = shadowOn ? buildShadowBuffer(prepared, camera, W, H, keyDir, groundY) : null;
+  const shadow = shadowOn ? buildShadowBuffer(prepared, camera, W, H, keyDir, groundY, rig.shadowSoft) : null;
   const bgBuf = new Float32Array(W * outH * 3);
   buildBackdrop(prepared, camera, W, H, groundY, shadow, bgBuf, mode === "beauty" || mode === "clay", bandY0, bandY1);
 
@@ -904,8 +999,15 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
   const halfW = RW * 0.5, halfH = RH * 0.5;
   const near = 0.05;
 
-  const skyR = 0.145, skyG = 0.19, skyB = 0.26;
-  const grR = 0.12, grG = 0.092, grB = 0.072;
+  // Hemisphere ambient + analytic environment dome colours.
+  const skyR = rig.sky[0], skyG = rig.sky[1], skyB = rig.sky[2];
+  const grR = rig.ground[0], grG = rig.ground[1], grB = rig.ground[2];
+  const envSkyR = rig.envSky[0], envSkyG = rig.envSky[1], envSkyB = rig.envSky[2];
+  const envHorR = rig.envHorizon[0], envHorG = rig.envHorizon[1], envHorB = rig.envHorizon[2];
+  const envGrR = rig.envGround[0], envGrG = rig.envGround[1], envGrB = rig.envGround[2];
+  const panelKR = keyR * rig.envKey, panelKG = keyG * rig.envKey, panelKB = keyB * rig.envKey;
+  const panelFR = fillR * rig.envFill, panelFG = fillG * rig.envFill, panelFB = fillB * rig.envFill;
+  const panelRR = rimR * rig.envRim, panelRG = rimG * rig.envRim, panelRB = rimB * rig.envRim;
   const worldPerRenderPx = (camera.tanHalf * 2) / RH;
 
   // Camera basis scalars for projection.
@@ -938,11 +1040,9 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
     }
 
     const clay = mode === "clay";
-    const mr = clay ? 0.62 : mat.r, mg = clay ? 0.64 : mat.g, mb = clay ? 0.68 : mat.b;
-    const mdiff = clay ? 1 : 1 - mat.metal;
-    const mamb = clay ? 1.25 : mdiff + mat.metal * 1.25;
-    const f0r = clay ? 0.04 : mat.f0r, f0g = clay ? 0.04 : mat.f0g, f0b = clay ? 0.04 : mat.f0b;
-    const specLut = clay ? CLAY_SPEC_LUT : mat.specLut;
+    const mr = clay ? 0.56 : mat.r, mg = clay ? 0.58 : mat.g, mb = clay ? 0.61 : mat.b;
+    const mMetal = clay ? 0 : mat.metal;
+    const mRough = clay ? 0.52 : mat.rough;
     const er = clay ? 0 : mat.er, eg = clay ? 0 : mat.eg, eb = clay ? 0 : mat.eb;
     const doubleSided = mat.doubleSided;
     const legacyMips = mat.tex !== null && (mode === "beauty" || mode === "albedo") ? getTextureMips(mat.tex) : null;
@@ -951,8 +1051,6 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
     const ormTex = mode === "beauty" ? mat.ormMap : null;
     const UV = part.uvs;
     const hasUv = UV.length >= vCount * 2;
-    const envK = (0.42 + 0.58 * mat.metal) * (0.55 + 0.45 * (1 - mat.rough));
-    const sheenK = 0.16 + 0.34 * (1 - mat.rough);
     const mapSample = new Float32Array(3);
     const normalSample = new Float32Array(3);
     const ormSample = new Float32Array(3);
@@ -1186,97 +1284,100 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
                   outB = (0.36 + mat.sb * 0.24) * shade;
                 }
               } else {
-                // Hemisphere ambient on textured albedo.
+                // ---- PBR beauty / clay shading (linear HDR light) ----
+                const ar = mr * facR, ag = mg * facG, ab = mb * facB;
+                const dMetal = ormTex !== null ? metalP : mMetal;
+                const dRough = Math.max(0.045, Math.min(1, ormTex !== null ? roughP : mRough));
+                const dF0r = 0.04 + (ar - 0.04) * dMetal;
+                const dF0g = 0.04 + (ag - 0.04) * dMetal;
+                const dF0b = 0.04 + (ab - 0.04) * dMetal;
+                // GGX alpha = roughness^2, a2 = alpha^2 = roughness^4.
+                const a2 = dRough * dRough * dRough * dRough;
+
+                // Hemisphere diffuse ambient (metals have no diffuse lobe).
                 const hemi = 0.5 + 0.5 * ny;
                 const g0 = 1 - hemi;
-                const ar = mr * facR, ag = mg * facG, ab = mb * facB;
-                const ambP = ormTex !== null ? (1 - metalP) + metalP * 1.25 : mamb;
-                outR = ar * ambP * aoP * (skyR * hemi + grR * g0) + er;
-                outG = ag * ambP * aoP * (skyG * hemi + grG * g0) + eg;
-                outB = ab * ambP * aoP * (skyB * hemi + grB * g0) + eb;
-              }
-              if (mode === "beauty" || mode === "clay") {
-                const ar = mr * facR, ag = mg * facG, ab = mb * facB;
-                const dMetal = ormTex !== null ? metalP : mat.metal;
-                const dRough = ormTex !== null ? roughP : mat.rough;
-                const dDiff = ormTex !== null ? 1 - dMetal : mdiff;
-                const dF0r = ormTex !== null ? 0.04 + (mat.r - 0.04) * dMetal : f0r;
-                const dF0g = ormTex !== null ? 0.04 + (mat.g - 0.04) * dMetal : f0g;
-                const dF0b = ormTex !== null ? 0.04 + (mat.b - 0.04) * dMetal : f0b;
-                const dSpecLut = ormTex !== null && mat.specLuts
-                  ? mat.specLuts[Math.min(15, Math.max(0, Math.round(dRough * 15)))]
-                  : specLut;
-                const dEnvK = ormTex !== null ? (0.42 + 0.58 * dMetal) * (0.55 + 0.45 * (1 - dRough)) : envK;
-                const dSheenK = ormTex !== null ? 0.16 + 0.34 * (1 - dRough) : sheenK;
+                const dDiff = (1 - dMetal) * aoP;
+                outR = ar * dDiff * (skyR * hemi + grR * g0) + er;
+                outG = ag * dDiff * (skyG * hemi + grG * g0) + eg;
+                outB = ab * dDiff * (skyB * hemi + grB * g0) + eb;
 
-                // Key light (warm) + specular.
-                const ndlKey = nx * kDx + ny * kDy + nz * kDz;
-                if (ndlKey > 0) {
-                  outR += ar * dDiff * keyR * ndlKey;
-                  outG += ag * dDiff * keyG * ndlKey;
-                  outB += ab * dDiff * keyB * ndlKey;
-                  let hx = kDx + vx, hy = kDy + vy, hz = kDz + vz;
+                // Key / fill / rim: GGX specular (Smith height-correlated visibility,
+                // Schlick Fresnel) + energy-conserving Lambert diffuse.
+                for (let li = 0; li < 3; li++) {
+                  const Lx = lDX[li], Ly = lDY[li], Lz = lDZ[li];
+                  const ndl = nx * Lx + ny * Ly + nz * Lz;
+                  if (ndl <= 0) continue;
+                  let hx = Lx + vx, hy = Ly + vy, hz = Lz + vz;
                   const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
                   hx *= hl; hy *= hl; hz *= hl;
                   const ndh = nx * hx + ny * hy + nz * hz;
-                  const sp = sampleSpecLut(dSpecLut, ndh);
-                  outR += dF0r * keyR * sp;
-                  outG += dF0g * keyG * sp;
-                  outB += dF0b * keyB * sp;
+                  if (ndh <= 0) continue;
+                  const vdh = vx * hx + vy * hy + vz * hz;
+                  const omh = 1 - (vdh > 0 ? vdh : 0);
+                  const omh2 = omh * omh;
+                  const omh5 = omh2 * omh2 * omh;
+                  const Fr = dF0r + (1 - dF0r) * omh5;
+                  const Fg = dF0g + (1 - dF0g) * omh5;
+                  const Fb = dF0b + (1 - dF0b) * omh5;
+                  const lR = lCR[li], lG = lCG[li], lB = lCB[li];
+                  const kD = (1 - dMetal) * ndl;
+                  outR += ar * (1 - Fr) * kD * lR;
+                  outG += ag * (1 - Fg) * kD * lG;
+                  outB += ab * (1 - Fb) * kD * lB;
+                  const dd = ndh * ndh * (a2 - 1) + 1;
+                  const D = a2 / (PI * dd * dd);
+                  const gv = ndl * Math.sqrt(ndv * ndv * (1 - a2) + a2);
+                  const gl = ndv * Math.sqrt(ndl * ndl * (1 - a2) + a2);
+                  const V = 0.5 / (gv + gl);
+                  // f_spec * NdotL = D * V * F * NdotL; PI keeps our light units.
+                  const sk = PI * D * V * ndl;
+                  outR += Fr * lR * sk;
+                  outG += Fg * lG * sk;
+                  outB += Fb * lB * sk;
                 }
 
-                // Fill light (cool, low).
-                const ndlFill = nx * fDx + ny * fDy + nz * fDz;
-                if (ndlFill > 0) {
-                  outR += ar * dDiff * fillR * ndlFill;
-                  outG += ag * dDiff * fillG * ndlFill;
-                  outB += ab * dDiff * fillB * ndlFill;
-                  let hx = fDx + vx, hy = fDy + vy, hz = fDz + vz;
-                  const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
-                  hx *= hl; hy *= hl; hz *= hl;
-                  const ndh = nx * hx + ny * hy + nz * hz;
-                  const sp = sampleSpecLut(dSpecLut, ndh);
-                  outR += dF0r * fillR * sp;
-                  outG += dF0g * fillG * sp;
-                  outB += dF0b * fillB * sp;
-                }
-
-                // Rim light (cool from behind) + specular.
-                const ndlRim = nx * rDx + ny * rDy + nz * rDz;
-                if (ndlRim > 0) {
-                  outR += ar * dDiff * rimR * ndlRim;
-                  outG += ag * dDiff * rimG * ndlRim;
-                  outB += ab * dDiff * rimB * ndlRim;
-                  let hx = rDx + vx, hy = rDy + vy, hz = rDz + vz;
-                  const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
-                  hx *= hl; hy *= hl; hz *= hl;
-                  const ndh = nx * hx + ny * hy + nz * hz;
-                  const sp = sampleSpecLut(dSpecLut, ndh);
-                  outR += dF0r * rimR * sp;
-                  outG += dF0g * rimG * sp;
-                  outB += dF0b * rimB * sp;
-                }
-
-                // Environment reflection: fake studio dome (sky above, warm floor below)
-                // weighted by Schlick Fresnel so metals read as metal without an IBL.
+                // Analytic studio environment reflection: sky/horizon/floor gradient
+                // plus roughness-widened softbox panels at the key/fill/rim directions.
+                const rfx = 2 * ndv * nx - vx;
                 const rfy = 2 * ndv * ny - vy;
-                const upMix = smoothstep(-0.35, 0.65, rfy);
-                const rfyPos = rfy > 0 ? rfy : 0;
-                const rfy3 = rfyPos * rfyPos * rfyPos;
-                const envR = 0.11 + (0.58 + 0.5 * rfy3) * upMix;
-                const envG = 0.12 + (0.68 + 0.52 * rfy3) * upMix;
-                const envB = 0.15 + (0.84 + 0.55 * rfy3) * upMix;
-                const om = 1 - ndv;
-                const om2 = om * om;
-                const om5 = om2 * om2 * om;
-                outR += envR * (dF0r + (1 - dF0r) * om5) * dEnvK * aoP;
-                outG += envG * (dF0g + (1 - dF0g) * om5) * dEnvK * aoP;
-                outB += envB * (dF0b + (1 - dF0b) * om5) * dEnvK * aoP;
-                // Soft grazing sheen.
-                const fres = om5 * dSheenK;
-                outR += skyR * fres;
-                outG += skyG * fres;
-                outB += skyB * fres;
+                const rfz = 2 * ndv * nz - vz;
+                const upT = smoothstep(-0.25, 0.85, rfy);
+                const hb = Math.exp(-rfy * rfy * 5) * 0.6;
+                let envR = envGrR + (envSkyR - envGrR) * upT;
+                let envG = envGrG + (envSkyG - envGrG) * upT;
+                let envB = envGrB + (envSkyB - envGrB) * upT;
+                envR += (envHorR - envR) * hb;
+                envG += (envHorG - envG) * hb;
+                envB += (envHorB - envB) * hb;
+                const innerR = 1 - dRough;
+                const pExp = 2 + innerR * innerR * 140;
+                let dk = rfx * kDx + rfy * kDy + rfz * kDz;
+                if (dk > 0) {
+                  const w = Math.pow(dk, pExp);
+                  envR += panelKR * w; envG += panelKG * w; envB += panelKB * w;
+                }
+                dk = rfx * fDx + rfy * fDy + rfz * fDz;
+                if (dk > 0) {
+                  const w = Math.pow(dk, pExp * 0.8);
+                  envR += panelFR * w; envG += panelFG * w; envB += panelFB * w;
+                }
+                dk = rfx * rDx + rfy * rDy + rfz * rDz;
+                if (dk > 0) {
+                  const w = Math.pow(dk, pExp * 0.85);
+                  envR += panelRR * w; envG += panelRG * w; envB += panelRB * w;
+                }
+                const omv = 1 - ndv;
+                const omv2 = omv * omv;
+                const omv5 = omv2 * omv2 * omv;
+                const roughCap = 1 - dRough;
+                const feR = dF0r + (Math.max(roughCap, dF0r) - dF0r) * omv5;
+                const feG = dF0g + (Math.max(roughCap, dF0g) - dF0g) * omv5;
+                const feB = dF0b + (Math.max(roughCap, dF0b) - dF0b) * omv5;
+                const envOcc = aoP * (0.82 + 0.18 * innerR);
+                outR += envR * feR * envOcc;
+                outG += envG * feG * envOcc;
+                outB += envB * feB * envOcc;
               }
 
               const o = idxPix * 3;
@@ -1285,9 +1386,10 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
                 color[o + 1] = outG < 0 ? 0 : outG > 1 ? 1 : outG;
                 color[o + 2] = outB < 0 ? 0 : outB > 1 ? 1 : outB;
               } else {
-                color[o] = toneSrgb(outR);
-                color[o + 1] = toneSrgb(outG);
-                color[o + 2] = toneSrgb(outB);
+                // Linear HDR radiance; tone mapping happens once per output pixel at resolve.
+                color[o] = outR < 0 ? 0 : outR > 64 ? 64 : outR;
+                color[o + 1] = outG < 0 ? 0 : outG > 64 ? 64 : outG;
+                color[o + 2] = outB < 0 ? 0 : outB > 64 ? 64 : outB;
               }
               depth[idxPix] = zf;
             }
@@ -1455,31 +1557,62 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
         const botA = a01 + (a11 - a01) * tx;
         aoK = topA + (botA - topA) * aoTY;
       }
-      if (transparent) {
-        ar /= covered;
-        ag /= covered;
-        ab /= covered;
-      } else {
-        if (covered < fullSamples) {
-          const miss = fullSamples - covered;
-          const bgO = (bgRow + x) * 3;
-          ar += bgBuf[bgO] * miss;
-          ag += bgBuf[bgO + 1] * miss;
-          ab += bgBuf[bgO + 2] * miss;
-        }
-        ar *= invSamples;
-        ag *= invSamples;
-        ab *= invSamples;
-      }
-      ar *= aoK;
-      ag *= aoK;
-      ab *= aoK;
       const n1 = 0.06711056 * x + 0.00583715 * y;
       const ign = 52.9829189 * (n1 - Math.floor(n1));
       const dither = (ign - Math.floor(ign)) - 0.5;
-      out[o] = Math.max(0, Math.min(255, Math.round(ar * 255 + dither)));
-      out[o + 1] = Math.max(0, Math.min(255, Math.round(ag * 255 + dither)));
-      out[o + 2] = Math.max(0, Math.min(255, Math.round(ab * 255 + dither)));
+      if (directSrgb) {
+        // Diagnostic modes store display-space values directly.
+        if (transparent) {
+          ar /= covered;
+          ag /= covered;
+          ab /= covered;
+        } else {
+          if (covered < fullSamples) {
+            const miss = fullSamples - covered;
+            const bgO = (bgRow + x) * 3;
+            ar += bgBuf[bgO] * miss;
+            ag += bgBuf[bgO + 1] * miss;
+            ab += bgBuf[bgO + 2] * miss;
+          }
+          ar *= invSamples;
+          ag *= invSamples;
+          ab *= invSamples;
+        }
+        ar *= aoK;
+        ag *= aoK;
+        ab *= aoK;
+        out[o] = Math.max(0, Math.min(255, Math.round(ar * 255 + dither)));
+        out[o + 1] = Math.max(0, Math.min(255, Math.round(ag * 255 + dither)));
+        out[o + 2] = Math.max(0, Math.min(255, Math.round(ab * 255 + dither)));
+      } else {
+        // Beauty/clay: average linear HDR samples, mix backdrop in linear light for
+        // anti-aliased edges, apply AO + exposure, then ACES tone-map once per pixel.
+        if (transparent) {
+          ar /= covered;
+          ag /= covered;
+          ab /= covered;
+        } else if (covered < fullSamples) {
+          const miss = fullSamples - covered;
+          const bgO = (bgRow + x) * 3;
+          ar += srgbToLinear(bgBuf[bgO]) * miss;
+          ag += srgbToLinear(bgBuf[bgO + 1]) * miss;
+          ab += srgbToLinear(bgBuf[bgO + 2]) * miss;
+          ar *= invSamples;
+          ag *= invSamples;
+          ab *= invSamples;
+        } else {
+          ar *= invSamples;
+          ag *= invSamples;
+          ab *= invSamples;
+        }
+        ar *= aoK;
+        ag *= aoK;
+        ab *= aoK;
+        toneMapLinear(ar, ag, ab, exposure, toneOut);
+        out[o] = Math.max(0, Math.min(255, Math.round(toneOut[0] * 255 + dither)));
+        out[o + 1] = Math.max(0, Math.min(255, Math.round(toneOut[1] * 255 + dither)));
+        out[o + 2] = Math.max(0, Math.min(255, Math.round(toneOut[2] * 255 + dither)));
+      }
       out[o + 3] = transparent ? Math.round((covered / fullSamples) * 255) : 255;
     }
   }
@@ -1494,6 +1627,13 @@ export function renderView(asset: CompiledAsset, opts: ViewOptions): RenderedIma
 // Hero shot
 // ---------------------------------------------------------------------------
 
+export interface RenderStyle {
+  /** Lighting preset for beauty/clay previews (default "studio"). */
+  lighting?: LightingPreset;
+  /** Exposure multiplier before tone mapping (default 1). */
+  exposure?: number;
+}
+
 export interface HeroOptions {
   /** Square edge in pixels (convenience; keeps legacy square output). */
   size?: number;
@@ -1507,6 +1647,8 @@ export interface HeroOptions {
   fov?: number;
   fill?: number;
   ssao?: boolean;
+  lighting?: LightingPreset;
+  exposure?: number;
   /** @internal Render one horizontal band [y0, y1) for parallel rendering. */
   band?: [number, number];
 }
@@ -1536,6 +1678,8 @@ export function heroViewOptions(opts: HeroOptions = {}): ViewOptions {
     ground: true,
     shadow: true,
     ssao: opts.ssao ?? true,
+    ...(opts.lighting !== undefined ? { lighting: opts.lighting } : {}),
+    ...(opts.exposure !== undefined ? { exposure: opts.exposure } : {}),
     ...(opts.band ? { band: opts.band } : {}),
   };
 }
@@ -1548,7 +1692,7 @@ export function renderHero(asset: CompiledAsset, opts: HeroOptions = {}): Render
 // Six-view turnaround sheet
 // ---------------------------------------------------------------------------
 
-export interface SheetOptions {
+export interface SheetOptions extends RenderStyle {
   tileWidth?: number;
   tileHeight?: number;
   ssaa?: number;
@@ -1582,6 +1726,7 @@ export function sheetViewOptions(
   ssaa: number,
   fov: number,
   ssao: boolean,
+  style: RenderStyle = {},
 ): ViewOptions {
   const view = SHEET_VIEWS[index];
   return {
@@ -1595,6 +1740,8 @@ export function sheetViewOptions(
     ground: true,
     shadow: true,
     ssao,
+    ...(style.lighting !== undefined ? { lighting: style.lighting } : {}),
+    ...(style.exposure !== undefined ? { exposure: style.exposure } : {}),
   };
 }
 
@@ -1607,8 +1754,9 @@ export function renderSheetViewTile(
   ssaa: number,
   fov: number,
   ssao: boolean,
+  style: RenderStyle = {},
 ): RenderedImage {
-  return renderViewPrepared(prepared, sheetViewOptions(index, tileWidth, tileHeight, ssaa, fov, ssao));
+  return renderViewPrepared(prepared, sheetViewOptions(index, tileWidth, tileHeight, ssaa, fov, ssao, style));
 }
 
 function formatInt(n: number): string {
@@ -1684,12 +1832,16 @@ export function renderTurnaroundSheet(asset: CompiledAsset, opts: SheetOptions =
   }
 
   // Tiles (may be pre-rendered in parallel workers).
+  const sheetStyle: RenderStyle = {
+    ...(opts.lighting !== undefined ? { lighting: opts.lighting } : {}),
+    ...(opts.exposure !== undefined ? { exposure: opts.exposure } : {}),
+  };
   for (let i = 0; i < SHEET_VIEWS.length; i++) {
     const view = SHEET_VIEWS[i];
     const col = i % cols, row = Math.floor(i / cols);
     const x0 = margin + col * (tileW + gap);
     const y0 = headerH + row * (tileH + gap);
-    const tile = opts.tiles?.[i] ?? renderSheetViewTile(prepared!, i, tileW, tileH, ssaa, fov, opts.ssao ?? true);
+    const tile = opts.tiles?.[i] ?? renderSheetViewTile(prepared!, i, tileW, tileH, ssaa, fov, opts.ssao ?? true, sheetStyle);
     blitTile(sheet, W, H, tile, x0, y0);
     drawText(sheet, W, H, view.label, x0 + 18, y0 + tileH - 32, {
       scale: 1.65,
@@ -1914,7 +2066,7 @@ export const VIEW_ANGLES: ViewAngle[] = [
   { label: "04  AZ 235  EL 19", azimuth: 235, elevation: 19 },
 ];
 
-export interface ViewsSheetOptions {
+export interface ViewsSheetOptions extends RenderStyle {
   /** Overall square edge in pixels; split into a 2x2 grid. Default 2048. */
   totalSize?: number;
   ssaa?: number;
@@ -1936,6 +2088,7 @@ export function viewsTileOptions(
   ssaa: number,
   fov: number,
   ssao: boolean,
+  style: RenderStyle = {},
 ): ViewOptions {
   const view = VIEW_ANGLES[index];
   return {
@@ -1949,6 +2102,8 @@ export function viewsTileOptions(
     ground: true,
     shadow: true,
     ssao,
+    ...(style.lighting !== undefined ? { lighting: style.lighting } : {}),
+    ...(style.exposure !== undefined ? { exposure: style.exposure } : {}),
   };
 }
 
@@ -1960,8 +2115,9 @@ export function renderViewsTile(
   ssaa: number,
   fov: number,
   ssao: boolean,
+  style: RenderStyle = {},
 ): RenderedImage {
-  return renderViewPrepared(prepared, viewsTileOptions(index, tileSize, ssaa, fov, ssao));
+  return renderViewPrepared(prepared, viewsTileOptions(index, tileSize, ssaa, fov, ssao, style));
 }
 
 /** Compose four rendered tiles into one 2x2 image with corner labels. */
@@ -2007,8 +2163,12 @@ export function renderViewsSheet(asset: CompiledAsset, opts: ViewsSheetOptions =
   const tileSize = viewsTileSize(opts.totalSize ?? 2048);
   const allTiled = Boolean(opts.tiles && VIEW_ANGLES.every((_, i) => opts.tiles![i]));
   const prepared = allTiled ? null : prepareScene(asset);
+  const style: RenderStyle = {
+    ...(opts.lighting !== undefined ? { lighting: opts.lighting } : {}),
+    ...(opts.exposure !== undefined ? { exposure: opts.exposure } : {}),
+  };
   const tiles: RenderedImage[] = VIEW_ANGLES.map(
-    (_, i) => opts.tiles?.[i] ?? renderViewsTile(prepared!, i, tileSize, ssaa, fov, ssao),
+    (_, i) => opts.tiles?.[i] ?? renderViewsTile(prepared!, i, tileSize, ssaa, fov, ssao, style),
   );
   return composeViewsSheet(tiles);
 }

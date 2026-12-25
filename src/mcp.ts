@@ -9,6 +9,7 @@ import { FORMAT_NAMES, GENERATOR, type FormatName } from "./formats.ts";
 import { buildRecipe, checkRecipe, renderCustomViews, type PreviewKind } from "./build.ts";
 import { compareSnapshots, inspectFile, loadSnapshot } from "./diagnose.ts";
 import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.ts";
+import { LIGHTING_PRESETS } from "./render.ts";
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 import { TEMPLATE_NAMES, getTemplate, renderTemplate } from "./templates.ts";
 
@@ -126,6 +127,8 @@ const TOOLS = [
         ascii: { type: "boolean" },
         report: { type: "boolean" },
         fast: { type: "boolean" },
+        lighting: { type: "string", description: "Beauty lighting preset: studio|sun|overcast|dramatic" },
+        exposure: { type: "number", description: "Exposure multiplier 0.05-8 (default 1)" },
         against: { type: "string", description: "Previous build dir or manifest.json" },
       },
       required: ["recipe"],
@@ -144,6 +147,8 @@ const TOOLS = [
         size: { type: "number", description: "Square output edge px (default 1024)" },
         camera: { type: "string", description: "Recipe camera preset name" },
         mode: { type: "string", description: "beauty|wireframe|normals|albedo|uv|clay" },
+        lighting: { type: "string", description: "Beauty lighting preset: studio|sun|overcast|dramatic" },
+        exposure: { type: "number", description: "Exposure multiplier 0.05-8 (default 1)" },
         out: { type: "string", description: "Output directory" },
         fast: { type: "boolean" },
       },
@@ -257,6 +262,12 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
     };
   }
   if (name === "tideforge_build") {
+    const lightingRaw = args.lighting === undefined || args.lighting === null || args.lighting === "" ? undefined : String(args.lighting).toLowerCase();
+    if (lightingRaw !== undefined && !(LIGHTING_PRESETS as string[]).includes(lightingRaw)) {
+      throw new Error(`unknown lighting preset "${lightingRaw}" (allowed: ${LIGHTING_PRESETS.join(", ")})`);
+    }
+    const exposureRaw = args.exposure === undefined || args.exposure === null || args.exposure === "" ? undefined : Number(args.exposure);
+    if (exposureRaw !== undefined && (!Number.isFinite(exposureRaw) || exposureRaw <= 0)) throw new Error(`exposure must be a positive number, got ${String(args.exposure)}`);
     const res = await buildRecipe(String(args.recipe), {
       ...(typeof args.out === "string" ? { outDir: args.out } : {}),
       formats: parseFormats(args.formats),
@@ -265,6 +276,8 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
       ascii: args.ascii === true,
       report: args.report === true,
       fast: args.fast === true,
+      ...(lightingRaw !== undefined ? { lighting: lightingRaw as any } : {}),
+      ...(exposureRaw !== undefined ? { exposure: exposureRaw } : {}),
       ...(typeof args.against === "string" ? { against: args.against } : {}),
     });
     const m = res.manifest;
@@ -297,6 +310,11 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
     }
     const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
     const modeRaw = args.mode === undefined ? undefined : String(args.mode).toLowerCase();
+    const lightingRaw = args.lighting === undefined || args.lighting === null || args.lighting === "" ? undefined : String(args.lighting).toLowerCase();
+    if (lightingRaw !== undefined && !(LIGHTING_PRESETS as string[]).includes(lightingRaw)) {
+      throw new Error(`unknown lighting preset "${lightingRaw}" (allowed: ${LIGHTING_PRESETS.join(", ")})`);
+    }
+    const exposureRaw = num(args.exposure);
     const res = await renderCustomViews(String(args.recipe), {
       ...(typeof args.out === "string" ? { outDir: args.out } : {}),
       ...(num(args.size) !== undefined ? { size: num(args.size) } : {}),
@@ -305,6 +323,8 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
       ...(num(args.fov) !== undefined ? { fov: num(args.fov) } : {}),
       ...(typeof args.camera === "string" ? { camera: args.camera } : {}),
       ...(modeRaw ? { mode: modeRaw as any } : {}),
+      ...(lightingRaw !== undefined ? { lighting: lightingRaw as any } : {}),
+      ...(exposureRaw !== undefined ? { exposure: exposureRaw } : {}),
       fast: args.fast === true,
     });
     return { text: JSON.stringify({ ok: res.ok, name: res.name, out: res.outDir, width: res.width, height: res.height, files: res.files, ms: res.ms }) };
