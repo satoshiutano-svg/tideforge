@@ -277,6 +277,8 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
       gremlins: compactGremlins(res.gremlins),
       timingsMs: res.timingsMs,
     };
+    if (m.rig) payload.rig = m.rig;
+    if (m.anchors) payload.anchors = m.anchors;
     if (res.comparison) payload.comparison = res.comparison;
     if (res.ascii !== undefined) payload.ascii = res.ascii;
     return { text: JSON.stringify(payload), isError: !res.ok };
@@ -333,6 +335,7 @@ async function callTool(name: string, args: Record<string, any>): Promise<{ text
         sha256: res.sha256,
         gremlins: compactGremlins(res.gremlins),
         topParts: res.topParts,
+        ...(res.rig !== undefined ? { rig: res.rig } : {}),
         ...(res.ascii !== undefined ? { ascii: res.ascii } : {}),
       }),
       isError: !res.ok,

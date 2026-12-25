@@ -23,6 +23,7 @@ import {
   parseColor,
   quatLookAt,
   rgbToHex,
+  transformDirection,
   transformPoint,
 } from "./core.ts";
 import { TEXTURE_PNG_BASE64 } from "./texture-data.ts";
@@ -34,6 +35,7 @@ export const GENERATOR = "tideforge 0.2.0";
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
+const COMPONENT_UNSIGNED_BYTE = 5121;
 const COMPONENT_UNSIGNED_SHORT = 5123;
 const COMPONENT_UNSIGNED_INT = 5125;
 const COMPONENT_FLOAT = 5126;
@@ -51,7 +53,7 @@ export interface GltfAccessor {
   bufferView: number;
   componentType: number;
   count: number;
-  type: "SCALAR" | "VEC2" | "VEC3" | "VEC4";
+  type: "SCALAR" | "VEC2" | "VEC3" | "VEC4" | "MAT4";
   min?: number[];
   max?: number[];
 }
@@ -141,9 +143,17 @@ export interface GltfMesh {
   primitives: GltfPrimitive[];
 }
 
+export interface GltfSkin {
+  name?: string;
+  inverseBindMatrices?: number;
+  skeleton?: number;
+  joints: number[];
+}
+
 export interface GltfNode {
   name: string;
   mesh?: number;
+  skin?: number;
   camera?: number;
   translation?: [number, number, number];
   rotation?: [number, number, number, number];
@@ -166,6 +176,7 @@ export interface GltfDocument {
   scene: 0;
   scenes: Array<{ name: string; nodes: number[] }>;
   nodes: GltfNode[];
+  skins?: GltfSkin[];
   cameras?: GltfCamera[];
   meshes: GltfMesh[];
   materials: GltfMaterial[];
@@ -215,6 +226,12 @@ class BinWriter {
 
 function cleanZero(v: number): number {
   return v === 0 ? 0 : v;
+}
+
+function normalizeDir(v: [number, number, number]): [number, number, number] {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  if (l < 1e-12) return [1, 0, 0];
+  return [v[0] / l, v[1] / l, v[2] / l];
 }
 
 type EnsureTexture = (kind: TextureKind, channel: MapChannel | "legacy", size: MapSize) => number;
@@ -292,9 +309,39 @@ function addPartMesh(
   const { geometry } = part;
   const vCount = geometry.positions.length / 3;
   const iCount = geometry.indices.length;
+  const skinned = part.skin !== undefined;
+
+  // Skinned mesh vertices are baked into world rest space (glTF ignores a skinned
+  // mesh node's transform; bone inverse bind matrices live in the same space).
+  let srcPositions = geometry.positions;
+  let srcNormals = geometry.normals;
+  if (skinned) {
+    const wp = new Float32Array(geometry.positions.length);
+    const wn = new Float32Array(geometry.normals.length);
+    for (let i = 0; i < vCount; i++) {
+      const p = transformPoint(part.worldMatrix, [
+        geometry.positions[i * 3],
+        geometry.positions[i * 3 + 1],
+        geometry.positions[i * 3 + 2],
+      ]);
+      wp[i * 3] = p[0];
+      wp[i * 3 + 1] = p[1];
+      wp[i * 3 + 2] = p[2];
+      const n = applyNormalMatrix(part.normalMatrix, [
+        geometry.normals[i * 3],
+        geometry.normals[i * 3 + 1],
+        geometry.normals[i * 3 + 2],
+      ]);
+      wn[i * 3] = n[0];
+      wn[i * 3 + 1] = n[1];
+      wn[i * 3 + 2] = n[2];
+    }
+    srcPositions = wp;
+    srcNormals = wn;
+  }
 
   // POSITION (with required min/max)
-  const pos = new Float32Array(geometry.positions);
+  const pos = new Float32Array(srcPositions);
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < pos.length; i += 3) {
@@ -318,7 +365,7 @@ function addPartMesh(
   });
 
   // NORMAL
-  const nrm = new Float32Array(geometry.normals);
+  const nrm = new Float32Array(srcNormals);
   const nrmSpan = w.push(new Uint8Array(nrm.buffer, nrm.byteOffset, nrm.byteLength));
   const nrmView = doc.bufferViews.length;
   doc.bufferViews.push({ buffer: 0, ...nrmSpan, target: TARGET_ARRAY_BUFFER });
@@ -346,12 +393,65 @@ function addPartMesh(
       geometry.tangents && geometry.tangents.length === vCount * 4
         ? geometry.tangents
         : computeTangents({ ...geometry, uv });
-    const tanOut = new Float32Array(tan);
+    let tanOut = new Float32Array(tan);
+    if (skinned) {
+      const det =
+        part.worldMatrix[0] * (part.worldMatrix[5] * part.worldMatrix[10] - part.worldMatrix[9] * part.worldMatrix[6]) -
+        part.worldMatrix[4] * (part.worldMatrix[1] * part.worldMatrix[10] - part.worldMatrix[9] * part.worldMatrix[2]) +
+        part.worldMatrix[8] * (part.worldMatrix[1] * part.worldMatrix[6] - part.worldMatrix[5] * part.worldMatrix[2]);
+      const sign = det < 0 ? -1 : 1;
+      const out = new Float32Array(vCount * 4);
+      for (let i = 0; i < vCount; i++) {
+        const t = transformDirection(part.worldMatrix, [tan[i * 4], tan[i * 4 + 1], tan[i * 4 + 2]]);
+        const n = normalizeDir(t);
+        out[i * 4] = n[0];
+        out[i * 4 + 1] = n[1];
+        out[i * 4 + 2] = n[2];
+        out[i * 4 + 3] = tan[i * 4 + 3] * sign;
+      }
+      tanOut = out;
+    }
     const tanSpan = w.push(new Uint8Array(tanOut.buffer, tanOut.byteOffset, tanOut.byteLength));
     const tanView = doc.bufferViews.length;
     doc.bufferViews.push({ buffer: 0, ...tanSpan, target: TARGET_ARRAY_BUFFER });
     tanAcc = doc.accessors.length;
     doc.accessors.push({ bufferView: tanView, componentType: COMPONENT_FLOAT, count: vCount, type: "VEC4" });
+  }
+
+  // JOINTS_0 + WEIGHTS_0 for skinned parts (4 influences, normalized weights).
+  let jointsAcc: number | undefined;
+  let weightsAcc: number | undefined;
+  if (part.skin) {
+    const { joints, weights } = part.skin;
+    let maxJoint = 0;
+    for (let i = 0; i < joints.length; i++) if (joints[i] > maxJoint) maxJoint = joints[i];
+    const useByte = maxJoint <= 255;
+    let jointBytes: Uint8Array;
+    if (useByte) {
+      const j8 = new Uint8Array(joints.length);
+      for (let i = 0; i < joints.length; i++) j8[i] = joints[i];
+      jointBytes = j8;
+    } else {
+      const j16 = new Uint16Array(joints.length);
+      for (let i = 0; i < joints.length; i++) j16[i] = joints[i];
+      jointBytes = new Uint8Array(j16.buffer, j16.byteOffset, j16.byteLength);
+    }
+    const jSpan = w.push(jointBytes);
+    const jView = doc.bufferViews.length;
+    doc.bufferViews.push({ buffer: 0, ...jSpan, target: TARGET_ARRAY_BUFFER });
+    jointsAcc = doc.accessors.length;
+    doc.accessors.push({
+      bufferView: jView,
+      componentType: useByte ? COMPONENT_UNSIGNED_BYTE : COMPONENT_UNSIGNED_SHORT,
+      count: vCount,
+      type: "VEC4",
+    });
+    const wOut = new Float32Array(weights);
+    const wSpan = w.push(new Uint8Array(wOut.buffer, wOut.byteOffset, wOut.byteLength));
+    const wView = doc.bufferViews.length;
+    doc.bufferViews.push({ buffer: 0, ...wSpan, target: TARGET_ARRAY_BUFFER });
+    weightsAcc = doc.accessors.length;
+    doc.accessors.push({ bufferView: wView, componentType: COMPONENT_FLOAT, count: vCount, type: "VEC4" });
   }
 
   // Indices: uint16 when the vertex count fits, otherwise uint32.
@@ -380,6 +480,10 @@ function addPartMesh(
 
   const attributes: Record<string, number> = { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc };
   if (tanAcc !== undefined) attributes.TANGENT = tanAcc;
+  if (jointsAcc !== undefined && weightsAcc !== undefined) {
+    attributes.JOINTS_0 = jointsAcc;
+    attributes.WEIGHTS_0 = weightsAcc;
+  }
   doc.meshes.push({
     name: part.name,
     primitives: [
@@ -461,6 +565,62 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
   const rootIndex = emitNode(asset.root);
   if (rootIndex !== 0) throw new Error("internal error: root node must be index 0");
   doc.scenes[0].nodes = [rootIndex];
+
+  // Rig bones + one shared skin (all rig bones as joints; JOINTS_0 indexes this list).
+  if (asset.rig) {
+    const base = doc.nodes.length;
+    for (let i = 0; i < asset.rig.bones.length; i++) {
+      const bone = asset.rig.bones[i];
+      const boneNode: GltfNode = { name: bone.name };
+      const t = bone.localTranslation;
+      if (Math.abs(t[0]) > 1e-9 || Math.abs(t[1]) > 1e-9 || Math.abs(t[2]) > 1e-9) {
+        boneNode.translation = [cleanZero(t[0]), cleanZero(t[1]), cleanZero(t[2])];
+      }
+      const q = bone.localQuat;
+      const identity =
+        Math.abs(q[3] - 1) < 1e-9 && Math.abs(q[0]) < 1e-9 && Math.abs(q[1]) < 1e-9 && Math.abs(q[2]) < 1e-9;
+      if (!identity) boneNode.rotation = [cleanZero(q[0]), cleanZero(q[1]), cleanZero(q[2]), cleanZero(q[3])];
+      if (bone.children.length > 0) boneNode.children = bone.children.map((ci) => base + ci);
+      doc.nodes.push(boneNode);
+    }
+    for (const root of asset.rig.roots) doc.scenes[0].nodes.push(base + root);
+
+    const hasSkinnedParts = asset.parts.some((p) => p.skin !== undefined);
+    if (hasSkinnedParts) {
+      const boneCount = asset.rig.bones.length;
+      const ibm = new Float32Array(boneCount * 16);
+      for (let i = 0; i < boneCount; i++) {
+        const src = asset.rig.bones[i].inverseBindMatrix;
+        for (let k = 0; k < 16; k++) ibm[i * 16 + k] = src[k];
+      }
+      const ibmSpan = w.push(new Uint8Array(ibm.buffer, ibm.byteOffset, ibm.byteLength));
+      const ibmView = doc.bufferViews.length;
+      doc.bufferViews.push({ buffer: 0, ...ibmSpan });
+      const ibmAcc = doc.accessors.length;
+      doc.accessors.push({
+        bufferView: ibmView,
+        componentType: COMPONENT_FLOAT,
+        count: boneCount,
+        type: "MAT4",
+      });
+      const skin: GltfSkin = {
+        name: `${asset.name}_skin`,
+        joints: asset.rig.bones.map((_, i) => base + i),
+        inverseBindMatrices: ibmAcc,
+      };
+      if (asset.rig.roots.length > 0) skin.skeleton = base + asset.rig.roots[0];
+      doc.skins = [skin];
+      for (const node of doc.nodes) {
+        if (node.mesh !== undefined && asset.parts[node.mesh]?.skin) {
+          // Vertices were baked to world rest space; glTF ignores skinned node TRS.
+          delete node.translation;
+          delete node.rotation;
+          delete node.scale;
+          node.skin = 0;
+        }
+      }
+    }
+  }
 
   // Recipe camera presets -> glTF cameras + scene nodes (viewable in any glTF viewer).
   if (asset.views.length > 0) {
@@ -894,6 +1054,14 @@ export interface RawPrimitive {
   material?: number;
 }
 
+export interface RawRigInfo {
+  bones: number;
+  skinnedParts: number;
+  maxInfluences: number;
+  weightSumErrors: number;
+  unusedBones: number;
+}
+
 export interface RawScene {
   format: FormatName;
   name?: string;
@@ -901,6 +1069,7 @@ export interface RawScene {
   materials: RawMaterial[];
   nodeCount?: number;
   issues: Array<{ code: string; detail: string }>;
+  rig?: RawRigInfo;
 }
 
 export interface LoadedScene {
@@ -948,6 +1117,11 @@ function readAccessor(doc: any, bin: Uint8Array, index: number, allowNormalized 
   return values;
 }
 
+/** Read a glTF accessor into plain numbers (shared with structural validation). */
+export function readGltfAccessor(doc: any, bin: Uint8Array, index: number, allowNormalized = true): number[] | null {
+  return readAccessor(doc, bin, index, allowNormalized);
+}
+
 /** Decode a glTF JSON document + BIN buffer into world-space primitives. */
 export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gltf"): RawScene {
   const issues: RawScene["issues"] = [];
@@ -978,12 +1152,23 @@ export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gl
   const nodes = doc?.nodes ?? [];
   const sceneIndex = doc?.scene ?? 0;
   const scene = doc?.scenes?.[sceneIndex];
+  const jointNodes = new Set<number>();
+  for (const skin of doc?.skins ?? []) {
+    for (const j of skin?.joints ?? []) if (Number.isInteger(j)) jointNodes.add(j);
+  }
+  const usedBoneNodes = new Set<number>();
+  let skinnedPrimCount = 0;
+  let maxInfluences = 0;
+  let weightSumErrors = 0;
+  let hadSkinNode = false;
   const visit = (ni: number, parent: Mat4): void => {
     const node = nodes[ni];
     if (!node) {
       issues.push({ code: "TF016", detail: `node[${ni}] is out of range` });
       return;
     }
+    const skin = node.skin !== undefined ? doc?.skins?.[node.skin] : undefined;
+    if (node.skin !== undefined) hadSkinNode = true;
     const local: Mat4 =
       Array.isArray(node.matrix) && node.matrix.length === 16
         ? node.matrix.map(Number)
@@ -998,6 +1183,10 @@ export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gl
         if (prim.mode !== undefined && prim.mode !== 4) {
           issues.push({ code: "TF015", detail: `${name}: unsupported primitive mode ${prim.mode}` });
           return;
+        }
+        const attrs = prim.attributes ?? {};
+        if (Object.keys(attrs).some((k) => /^(JOINTS|WEIGHTS)_[1-9]\d*$/.test(k))) {
+          issues.push({ code: "TF075", detail: `${name}: more than 4 skin influences (extra JOINTS/WEIGHTS sets)` });
         }
         const posVals = readAccessor(doc, bin, prim.attributes?.POSITION);
         if (!posVals) {
@@ -1054,14 +1243,57 @@ export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gl
         if (uvs) primOut.uvs = uvs;
         if (tangents) primOut.tangents = tangents;
         if (prim.material !== undefined) primOut.material = prim.material;
+        if (attrs.JOINTS_0 !== undefined || attrs.WEIGHTS_0 !== undefined) {
+          skinnedPrimCount++;
+          const jVals = readAccessor(doc, bin, attrs.JOINTS_0);
+          const wVals = readAccessor(doc, bin, attrs.WEIGHTS_0);
+          if (jVals && wVals && jVals.length === vCount * 4 && wVals.length === vCount * 4) {
+            for (let vi = 0; vi < vCount; vi++) {
+              let sum = 0;
+              let count = 0;
+              let bad = false;
+              for (let k = 0; k < 4; k++) {
+                const w = wVals[vi * 4 + k];
+                const jl = jVals[vi * 4 + k];
+                if (!Number.isFinite(w) || w < 0) {
+                  bad = true;
+                  continue;
+                }
+                sum += w;
+                if (w > 1e-6) {
+                  count++;
+                  if (skin && Number.isInteger(jl) && jl >= 0 && jl < skin.joints.length) {
+                    const bj = skin.joints[jl];
+                    if (Number.isInteger(bj)) usedBoneNodes.add(bj);
+                  }
+                }
+              }
+              if (count > maxInfluences) maxInfluences = count;
+              if (bad || !Number.isFinite(sum) || Math.abs(sum - 1) > 1e-3) weightSumErrors++;
+            }
+          } else {
+            weightSumErrors += vCount;
+          }
+        }
         primitives.push(primOut);
       });
     }
     for (const child of node.children ?? []) visit(child, world);
   };
   for (const root of scene?.nodes ?? []) visit(root, mat4Identity());
-  if (scene?.name) return { format, name: scene.name, primitives, materials, nodeCount: nodes.length, issues };
-  return { format, primitives, materials, nodeCount: nodes.length, issues };
+  let rig: RawRigInfo | undefined;
+  if (jointNodes.size > 0 || hadSkinNode || skinnedPrimCount > 0) {
+    const bones = jointNodes.size;
+    const unusedBones = Math.max(0, bones - usedBoneNodes.size);
+    if (unusedBones > 0 && skinnedPrimCount > 0) {
+      issues.push({ code: "TF076", detail: `${unusedBones} rig bone(s) not referenced by any skin weight` });
+    }
+    rig = { bones, skinnedParts: skinnedPrimCount, maxInfluences, weightSumErrors, unusedBones };
+  }
+  const out: RawScene = { format, primitives, materials, nodeCount: nodes.length, issues };
+  if (scene?.name) out.name = scene.name;
+  if (rig) out.rig = rig;
+  return out;
 }
 
 // ------------------------------- OBJ + MTL ---------------------------------

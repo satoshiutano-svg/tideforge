@@ -488,8 +488,9 @@ async function cmdInspect(parsed: Parsed): Promise<number> {
       }
       const b = res.bounds ? ` bounds ${res.bounds.size.map((v) => Number(v.toFixed(2))).join("×")}` : "";
       const name = res.name ? ` ${res.name}` : "";
+      const rigInfo = res.rig ? ` rig ${res.rig.bones}b/${res.rig.skinnedParts}s/${res.rig.maxInfluences}i` : "";
       console.log(
-        `${res.ok ? "ok" : "FAIL"} ${path.basename(res.file)}${name} ${res.format} ${fmtKB(res.bytes)} ${fmtInt(res.stats.triangles)}t ${fmtInt(res.stats.vertices)}v ${res.stats.parts}p${res.stats.nodes !== undefined ? ` ${res.stats.nodes}n` : ""} ${res.stats.materials}m${b}`,
+        `${res.ok ? "ok" : "FAIL"} ${path.basename(res.file)}${name} ${res.format} ${fmtKB(res.bytes)} ${fmtInt(res.stats.triangles)}t ${fmtInt(res.stats.vertices)}v ${res.stats.parts}p${res.stats.nodes !== undefined ? ` ${res.stats.nodes}n` : ""} ${res.stats.materials}m${rigInfo}${b}`,
       );
       printGremlins(res.gremlins, Boolean(flags.json));
       if (res.ascii !== undefined) console.log(res.ascii);

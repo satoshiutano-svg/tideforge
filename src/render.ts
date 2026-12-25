@@ -4,7 +4,7 @@
 // turnaround sheet, and a clean embedded typeface. Zero GPU, zero native deps.
 
 import { deflateSync } from "node:zlib";
-import { type Rgb, type Bounds, type CompiledAsset, type ResolvedMaterial, type TextureKind, DEG, type Vec3, applyNormalMatrix, cross, normalize, parseColor, texturePattern, transformPoint } from "./core.ts";
+import { type Rgb, type Bounds, type CompiledAsset, type Mat4, type ResolvedMaterial, type TextureKind, DEG, type Vec3, applyNormalMatrix, computeBoneWorldMatrices, cross, mat4Multiply, normalize, parseColor, texturePattern, transformDirection, transformPoint } from "./core.ts";
 import { ensureGeometryUv } from "./geometry.ts";
 import { getMapData } from "./maps.ts";
 import {
@@ -311,28 +311,90 @@ function sampleTexLut(lut: Float32Array, shift: number, mask: number, u: number,
 }
 
 export function prepareScene(asset: CompiledAsset): PreparedScene {
+  const rig = asset.rig;
+  // Linear-blend skinning matrices in world space: boneWorld(rest/pose) * inverseBind(rest).
+  let skinMatrices: Mat4[] | null = null;
+  if (rig) {
+    const boneWorld = computeBoneWorldMatrices(rig);
+    skinMatrices = boneWorld.map((m, i) => mat4Multiply(m, rig.bones[i].inverseBindMatrix));
+  }
   const parts: RenderPart[] = asset.parts.map((p) => {
     const src = p.geometry;
     const vCount = src.positions.length / 3;
     const positions = new Float32Array(src.positions.length);
     const normals = new Float32Array(src.positions.length);
-    for (let i = 0; i < vCount; i++) {
-      const wp = transformPoint(p.worldMatrix, [src.positions[i * 3], src.positions[i * 3 + 1], src.positions[i * 3 + 2]]);
-      positions[i * 3] = wp[0];
-      positions[i * 3 + 1] = wp[1];
-      positions[i * 3 + 2] = wp[2];
-      const wn = applyNormalMatrix(p.normalMatrix, [src.normals[i * 3], src.normals[i * 3 + 1], src.normals[i * 3 + 2]]);
-      normals[i * 3] = wn[0];
-      normals[i * 3 + 1] = wn[1];
-      normals[i * 3 + 2] = wn[2];
+    if (p.skin && skinMatrices) {
+      const skin = p.skin;
+      for (let i = 0; i < vCount; i++) {
+        const wp = transformPoint(p.worldMatrix, [src.positions[i * 3], src.positions[i * 3 + 1], src.positions[i * 3 + 2]]);
+        const wn = applyNormalMatrix(p.normalMatrix, [src.normals[i * 3], src.normals[i * 3 + 1], src.normals[i * 3 + 2]]);
+        let px = 0, py = 0, pz = 0;
+        let nx = 0, ny = 0, nz = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = skin.weights[i * 4 + k];
+          if (!(w > 0)) continue;
+          const joint = skin.joints[i * 4 + k];
+          if (joint < 0 || joint >= skinMatrices.length) continue;
+          const m = skinMatrices[joint];
+          const sp = transformPoint(m, wp);
+          px += sp[0] * w;
+          py += sp[1] * w;
+          pz += sp[2] * w;
+          const sn = transformDirection(m, wn);
+          nx += sn[0] * w;
+          ny += sn[1] * w;
+          nz += sn[2] * w;
+        }
+        positions[i * 3] = px;
+        positions[i * 3 + 1] = py;
+        positions[i * 3 + 2] = pz;
+        const nl = Math.hypot(nx, ny, nz);
+        if (nl > 1e-12) {
+          normals[i * 3] = nx / nl;
+          normals[i * 3 + 1] = ny / nl;
+          normals[i * 3 + 2] = nz / nl;
+        } else {
+          normals[i * 3] = wn[0];
+          normals[i * 3 + 1] = wn[1];
+          normals[i * 3 + 2] = wn[2];
+        }
+      }
+    } else {
+      for (let i = 0; i < vCount; i++) {
+        const wp = transformPoint(p.worldMatrix, [src.positions[i * 3], src.positions[i * 3 + 1], src.positions[i * 3 + 2]]);
+        positions[i * 3] = wp[0];
+        positions[i * 3 + 1] = wp[1];
+        positions[i * 3 + 2] = wp[2];
+        const wn = applyNormalMatrix(p.normalMatrix, [src.normals[i * 3], src.normals[i * 3 + 1], src.normals[i * 3 + 2]]);
+        normals[i * 3] = wn[0];
+        normals[i * 3 + 1] = wn[1];
+        normals[i * 3 + 2] = wn[2];
+      }
     }
     return { positions, normals, indices: src.indices, uvs: ensureGeometryUv(src), material: p.material };
   });
+  let bounds = asset.bounds;
+  if (rig && Object.keys(rig.pose).length > 0) {
+    const min: [number, number, number] = [...asset.bounds.min];
+    const max: [number, number, number] = [...asset.bounds.max];
+    for (const p of parts) {
+      for (let i = 0; i < p.positions.length; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          const v = p.positions[i + k];
+          if (v < min[k]) min[k] = v;
+          if (v > max[k]) max[k] = v;
+        }
+      }
+    }
+    const size: [number, number, number] = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    const center: [number, number, number] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+    bounds = { min, max, size, center };
+  }
   return {
     asset,
     parts,
     materials: asset.materials.map(prepareMaterial),
-    bounds: asset.bounds,
+    bounds,
     background: parseColor(asset.background, "background"),
   };
 }

@@ -104,6 +104,23 @@ export function quatFromEulerXYZ(rot: Vec3): Quat {
   return normalizeQuat(quatMultiply(quatMultiply(qx, qy), qz));
 }
 
+/** Euler XYZ (radians) from a unit quaternion, inverse of quatFromEulerXYZ. */
+export function quatToEulerXYZ(q: Quat): Vec3 {
+  const [x, y, z, w] = normalizeQuat(q);
+  const sinY = Math.max(-1, Math.min(1, 2 * (x * z + w * y)));
+  const ey = Math.asin(sinY);
+  if (Math.abs(sinY) > 0.999999) {
+    return [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + z * z)), ey, 0];
+  }
+  const ex = Math.atan2(2 * (w * x - y * z), 1 - 2 * (x * x + y * y));
+  const ez = Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z));
+  return [cleanZeroNum(ex), cleanZeroNum(ey), cleanZeroNum(ez)];
+}
+
+function cleanZeroNum(v: number): number {
+  return v === 0 ? 0 : v;
+}
+
 /** Quaternion rotating unit vector `from` onto unit vector `to`. */
 export function quatFromTo(from: Vec3, to: Vec3): Quat {
   const a = normalize(from);
@@ -515,15 +532,44 @@ export interface GroupNode {
   children: SceneNode[];
 }
 
+export interface BoneSpec {
+  name: string;
+  parent?: string;
+  /** World rest position in metres. */
+  pos?: Vec3;
+  /** Local rest rotation (Euler XYZ radians). */
+  rot?: Vec3;
+}
+
+export interface RigSpec {
+  bones: BoneSpec[];
+  /** Preview pose override: additive local Euler XYZ deltas per bone name. */
+  pose?: Record<string, Vec3>;
+}
+
+/** true = all rig bones, string[] = allowed bone names, false = no skin. */
+export type SkinSpec = boolean | string[];
+
+export interface PartOptions {
+  skin?: SkinSpec;
+}
+
 export interface PartNode {
   kind: "part";
   name: string;
   geometry: Geometry;
   material: MaterialRef;
   transform?: Transform;
+  skin?: SkinSpec;
 }
 
-export type SceneNode = GroupNode | PartNode;
+export interface AnchorNode {
+  kind: "anchor";
+  name: string;
+  transform?: Transform;
+}
+
+export type SceneNode = GroupNode | PartNode | AnchorNode;
 export type SceneChild = SceneNode | SceneChild[] | null | undefined | false;
 
 export interface Budget {
@@ -571,6 +617,8 @@ export interface AssetSpec {
   background?: string;
   /** Named camera presets (hero angles, close-ups, interiors). */
   views?: Record<string, ViewPreset>;
+  /** Optional skeleton for skinned parts. */
+  rig?: RigSpec;
   build: () => SceneChild;
 }
 
@@ -620,8 +668,29 @@ export function group(name: string, children: SceneChild, transform: Transform =
 }
 
 /** Compose a single-material mesh node. */
-export function part(name: string, geometry: Geometry, material: MaterialRef, transform: Transform = {}): PartNode {
-  return { kind: "part", name: assertName(name, "part"), geometry, material, transform };
+export function part(
+  name: string,
+  geometry: Geometry,
+  material: MaterialRef,
+  transform: Transform = {},
+  opts?: PartOptions,
+): PartNode {
+  if (opts !== undefined && (!opts || typeof opts !== "object" || Array.isArray(opts))) {
+    throw new Error("part: opts must be an object { skin? }");
+  }
+  return {
+    kind: "part",
+    name: assertName(name, "part"),
+    geometry,
+    material,
+    transform,
+    ...(opts?.skin !== undefined ? { skin: opts.skin } : {}),
+  };
+}
+
+/** Compose a named empty anchor/socket node (exported to glTF and manifest). */
+export function anchor(name: string, transform: Transform = {}): AnchorNode {
+  return { kind: "anchor", name: assertName(name, "anchor"), transform };
 }
 
 /** Clone a node with an added transform. */
@@ -820,6 +889,13 @@ function validateGeometry(geometry: Geometry, ctx: string): void {
   }
 }
 
+export interface CompiledSkinWeights {
+  /** 4 joint indices per vertex (rig bone indices, 0..boneCount-1). */
+  joints: Uint16Array;
+  /** 4 normalized weights per vertex; unused slots are 0. */
+  weights: Float32Array;
+}
+
 export interface CompiledPart {
   name: string;
   path: string;
@@ -829,10 +905,54 @@ export interface CompiledPart {
   localMatrix: Mat4;
   worldMatrix: Mat4;
   normalMatrix: number[];
+  skin?: CompiledSkinWeights;
+}
+
+export interface CompiledBone {
+  name: string;
+  /** Parent bone index, or -1 for a root bone. */
+  parent: number;
+  children: number[];
+  /** World rest position (metres). */
+  pos: Vec3;
+  /** Local rest rotation (Euler XYZ radians). */
+  rot: Vec3;
+  /** Local translation relative to the parent rest orientation. */
+  localTranslation: Vec3;
+  /** Local rest rotation quaternion. */
+  localQuat: Quat;
+  worldRestMatrix: Mat4;
+  inverseBindMatrix: Mat4;
+}
+
+export interface CompiledRig {
+  bones: CompiledBone[];
+  roots: number[];
+  /** Sanitized preview pose override (additive local Euler XYZ deltas). */
+  pose: Record<string, Vec3>;
+}
+
+export interface CompiledAnchor {
+  name: string;
+  path: string;
+  /** World-space anchor origin at rest. */
+  pos: Vec3;
+  /** World-space anchor orientation quaternion at rest. */
+  quat: Quat;
+}
+
+export interface RigSummary {
+  bones: number;
+  roots: number;
+  skinnedParts: number;
+  maxInfluences: number;
+  weightSumErrors: number;
+  unusedBones: number;
+  pose?: Record<string, Vec3>;
 }
 
 export interface CompiledNode {
-  kind: "group" | "part";
+  kind: "group" | "part" | "anchor";
   name: string;
   trs: TRS;
   matrix: Mat4;
@@ -879,6 +999,8 @@ export interface CompiledAsset {
   bounds: Bounds;
   stats: AssetStats;
   budget: ResolvedBudget;
+  rig?: CompiledRig;
+  anchors?: CompiledAnchor[];
 }
 
 const IDENTITY_TRS: TRS = { t: [0, 0, 0], q: [0, 0, 0, 1], s: [1, 1, 1] };
@@ -911,6 +1033,325 @@ function resolveViews(input: AssetSpec["views"]): ResolvedView[] {
     }
     out.push({ name, eye, target, fov });
   }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Rig / skin compilation helpers
+// ---------------------------------------------------------------------------
+
+function rotateVecByQuat(q: Quat, v: Vec3): Vec3 {
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const tx = 2 * (y * v[2] - z * v[1]);
+  const ty = 2 * (z * v[0] - x * v[2]);
+  const tz = 2 * (x * v[1] - y * v[0]);
+  return [
+    v[0] + w * tx + (y * tz - z * ty),
+    v[1] + w * ty + (z * tx - x * tz),
+    v[2] + w * tz + (x * ty - y * tx),
+  ];
+}
+
+function quatConjugate(q: Quat): Quat {
+  return [-q[0], -q[1], -q[2], q[3]];
+}
+
+/** Inverse of a rigid (rotation + translation, no scale) column-major matrix. */
+function invertRigidMat4(m: Mat4): Mat4 {
+  const tx = m[12], ty = m[13], tz = m[14];
+  return [
+    m[0], m[4], m[8], 0,
+    m[1], m[5], m[9], 0,
+    m[2], m[6], m[10], 0,
+    -(m[0] * tx + m[1] * ty + m[2] * tz),
+    -(m[4] * tx + m[5] * ty + m[6] * tz),
+    -(m[8] * tx + m[9] * ty + m[10] * tz),
+    1,
+  ];
+}
+
+function cleanVec3(v: Vec3): Vec3 {
+  return [v[0] + 0, v[1] + 0, v[2] + 0];
+}
+
+function parseVec3(v: unknown, label: string): Vec3 {
+  if (!Array.isArray(v) || v.length !== 3 || v.some((n) => typeof n !== "number" || !Number.isFinite(n))) {
+    throw new Error(`${label}: must be three finite numbers [x, y, z]`);
+  }
+  return cleanVec3([v[0], v[1], v[2]]);
+}
+
+function compileRigSpec(spec: RigSpec | undefined): CompiledRig | null {
+  if (spec === undefined) return null;
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error("rig: must be an object { bones: [...], pose? }");
+  }
+  if (!Array.isArray(spec.bones) || spec.bones.length === 0) {
+    throw new Error("rig.bones: must be a non-empty array");
+  }
+  if (spec.bones.length > 65535) throw new Error("rig.bones: at most 65535 bones are supported");
+
+  const raw: Array<{ name: string; parentName?: string; pos: Vec3; rot: Vec3 }> = [];
+  const byName = new Map<string, number>();
+  for (let i = 0; i < spec.bones.length; i++) {
+    const b = spec.bones[i];
+    if (!b || typeof b !== "object" || Array.isArray(b)) {
+      throw new Error(`rig.bones[${i}]: must be an object { name, parent?, pos?, rot? }`);
+    }
+    const name = assertName(b.name, `rig.bones[${i}]`);
+    if (byName.has(name)) throw new Error(`rig: duplicate bone name "${name}"`);
+    let parentName: string | undefined;
+    if (b.parent !== undefined) {
+      if (typeof b.parent !== "string" || b.parent.trim().length === 0) {
+        throw new Error(`rig bone "${name}": parent must be a non-empty bone name`);
+      }
+      parentName = b.parent.trim();
+      if (parentName === name) throw new Error(`rig bone "${name}": parent cannot be itself`);
+    }
+    const pos = b.pos === undefined ? [0, 0, 0] as Vec3 : parseVec3(b.pos, `rig bone "${name}".pos`);
+    const rot = b.rot === undefined ? [0, 0, 0] as Vec3 : parseVec3(b.rot, `rig bone "${name}".rot`);
+    byName.set(name, i);
+    raw.push({ name, parentName, pos, rot });
+  }
+
+  const parent: number[] = raw.map((b) => {
+    if (b.parentName === undefined) return -1;
+    const pi = byName.get(b.parentName);
+    if (pi === undefined) throw new Error(`rig bone "${b.name}": unknown parent "${b.parentName}"`);
+    return pi;
+  });
+  const children: number[][] = raw.map(() => []);
+  const roots: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (parent[i] < 0) roots.push(i);
+    else children[parent[i]].push(i);
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const seen = new Set<number>();
+    let cur = i;
+    while (cur >= 0) {
+      if (seen.has(cur)) throw new Error(`rig: bone hierarchy has a cycle through "${raw[cur].name}"`);
+      seen.add(cur);
+      cur = parent[cur];
+    }
+  }
+
+  const pose: Record<string, Vec3> = {};
+  if (spec.pose !== undefined) {
+    if (!spec.pose || typeof spec.pose !== "object" || Array.isArray(spec.pose)) {
+      throw new Error("rig.pose: must be an object mapping bone names to [x, y, z] Euler radians");
+    }
+    for (const key of Object.keys(spec.pose)) {
+      if (!byName.has(key)) throw new Error(`rig.pose: unknown bone "${key}"`);
+    }
+    for (const b of raw) {
+      if (Object.prototype.hasOwnProperty.call(spec.pose, b.name)) {
+        pose[b.name] = parseVec3(spec.pose[b.name], `rig.pose.${b.name}`);
+      }
+    }
+  }
+
+  const worldQ: Quat[] = new Array<Quat>(raw.length);
+  const visiting = new Array<boolean>(raw.length).fill(false);
+  const computeQ = (i: number): Quat => {
+    const cached = worldQ[i];
+    if (cached) return cached;
+    if (visiting[i]) throw new Error(`rig: bone hierarchy has a cycle through "${raw[i].name}"`);
+    visiting[i] = true;
+    const p = parent[i];
+    const parentQ: Quat = p >= 0 ? computeQ(p) : [0, 0, 0, 1];
+    const q = quatMultiply(parentQ, quatFromEulerXYZ(raw[i].rot));
+    worldQ[i] = q;
+    visiting[i] = false;
+    return q;
+  };
+  for (let i = 0; i < raw.length; i++) computeQ(i);
+
+  const bones: CompiledBone[] = raw.map((b, i) => {
+    const p = parent[i];
+    const localQuat = quatFromEulerXYZ(b.rot);
+    let localTranslation: Vec3;
+    if (p < 0) {
+      localTranslation = cleanVec3([b.pos[0], b.pos[1], b.pos[2]]);
+    } else {
+      const delta: Vec3 = [
+        b.pos[0] - raw[p].pos[0],
+        b.pos[1] - raw[p].pos[1],
+        b.pos[2] - raw[p].pos[2],
+      ];
+      localTranslation = cleanVec3(rotateVecByQuat(quatConjugate(worldQ[p]), delta));
+    }
+    const worldRestMatrix = composeMatrix({ pos: b.pos, quat: worldQ[i] });
+    return {
+      name: b.name,
+      parent: p,
+      children: children[i],
+      pos: cleanVec3(b.pos),
+      rot: cleanVec3(b.rot),
+      localTranslation,
+      localQuat,
+      worldRestMatrix,
+      inverseBindMatrix: invertRigidMat4(worldRestMatrix),
+    };
+  });
+  return { bones, roots, pose };
+}
+
+/** Bone world matrices with the compiled rig pose applied (additive local Euler deltas). */
+export function computeBoneWorldMatrices(rig: CompiledRig): Mat4[] {
+  const n = rig.bones.length;
+  const out = new Array<Mat4>(n);
+  const compute = (i: number): Mat4 => {
+    const cached = out[i];
+    if (cached) return cached;
+    const bone = rig.bones[i];
+    const parentM = bone.parent >= 0 ? compute(bone.parent) : mat4Identity();
+    const delta = Object.prototype.hasOwnProperty.call(rig.pose, bone.name) ? rig.pose[bone.name] : undefined;
+    const q = delta ? quatMultiply(bone.localQuat, quatFromEulerXYZ(delta)) : bone.localQuat;
+    const localM = composeMatrix({ pos: bone.localTranslation, quat: q });
+    const worldM = mat4Multiply(parentM, localM);
+    out[i] = worldM;
+    return worldM;
+  };
+  for (let i = 0; i < n; i++) compute(i);
+  return out;
+}
+
+function distPointSegment(p: Vec3, a: Vec3, b: Vec3): number {
+  const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+  const apx = p[0] - a[0], apy = p[1] - a[1], apz = p[2] - a[2];
+  const denom = abx * abx + aby * aby + abz * abz;
+  if (denom < 1e-20) return Math.hypot(apx, apy, apz);
+  let t = (apx * abx + apy * aby + apz * abz) / denom;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  return Math.hypot(
+    p[0] - (a[0] + abx * t),
+    p[1] - (a[1] + aby * t),
+    p[2] - (a[2] + abz * t),
+  );
+}
+
+function boneDistance(p: Vec3, rig: CompiledRig, boneIndex: number): number {
+  const bone = rig.bones[boneIndex];
+  if (bone.children.length === 0) {
+    return Math.hypot(p[0] - bone.pos[0], p[1] - bone.pos[1], p[2] - bone.pos[2]);
+  }
+  let best = Infinity;
+  for (const childIndex of bone.children) {
+    const child = rig.bones[childIndex];
+    const d = distPointSegment(p, bone.pos, child.pos);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function resolveSkinBones(skin: SkinSpec | undefined, rig: CompiledRig | null, path: string): number[] | null {
+  if (skin === undefined || skin === false) return null;
+  if (rig === null) throw new Error(`${path}: skin requested but asset has no rig`);
+  if (skin === true) return rig.bones.map((_, i) => i);
+  if (!Array.isArray(skin)) throw new Error(`${path}: skin must be true, false or an array of bone names`);
+  if (skin.length === 0) throw new Error(`${path}: skin bone list must not be empty`);
+  const byName = new Map<string, number>();
+  for (let i = 0; i < rig.bones.length; i++) byName.set(rig.bones[i].name, i);
+  const allowed = new Set<number>();
+  for (const entry of skin) {
+    if (typeof entry !== "string" || entry.trim().length === 0) {
+      throw new Error(`${path}: skin bone names must be non-empty strings`);
+    }
+    const name = entry.trim();
+    const idx = byName.get(name);
+    if (idx === undefined) throw new Error(`${path}: skin references unknown bone "${entry}"`);
+    allowed.add(idx);
+  }
+  return rig.bones.map((_, i) => i).filter((i) => allowed.has(i));
+}
+
+function computeSkinWeights(
+  rig: CompiledRig,
+  allowed: number[],
+  geometry: Geometry,
+  worldMatrix: Mat4,
+): CompiledSkinWeights {
+  const vCount = geometry.positions.length / 3;
+  const joints = new Uint16Array(vCount * 4);
+  const weights = new Float32Array(vCount * 4);
+  if (allowed.length === 1) {
+    const joint = allowed[0];
+    for (let i = 0; i < vCount; i++) {
+      joints[i * 4] = joint;
+      weights[i * 4] = 1;
+    }
+    return { joints, weights };
+  }
+  const ranked: Array<{ joint: number; weight: number }> = [];
+  for (let i = 0; i < vCount; i++) {
+    const wp = transformPoint(worldMatrix, [
+      geometry.positions[i * 3],
+      geometry.positions[i * 3 + 1],
+      geometry.positions[i * 3 + 2],
+    ]);
+    ranked.length = 0;
+    for (const joint of allowed) {
+      const d = boneDistance(wp, rig, joint);
+      ranked.push({ joint, weight: 1 / Math.pow(d + 0.02, 3) });
+    }
+    ranked.sort((a, b) => b.weight - a.weight || a.joint - b.joint);
+    const top = ranked.slice(0, 4);
+    const maxWeight = top[0].weight;
+    const kept = top.filter((x) => x.weight > maxWeight * 1e-4);
+    let sum = 0;
+    for (const x of kept) sum += x.weight;
+    for (let k = 0; k < kept.length; k++) {
+      joints[i * 4 + k] = kept[k].joint;
+      weights[i * 4 + k] = kept[k].weight / sum;
+    }
+  }
+  return { joints, weights };
+}
+
+/** Rig stats computed from compiled bone data and skin weights (null for non-rig assets). */
+export function rigSummary(asset: CompiledAsset): RigSummary | null {
+  const rig = asset.rig;
+  if (!rig) return null;
+  let skinnedParts = 0;
+  let maxInfluences = 0;
+  let weightSumErrors = 0;
+  const used = new Set<number>();
+  for (const part of asset.parts) {
+    if (!part.skin) continue;
+    skinnedParts++;
+    const vCount = part.skin.joints.length / 4;
+    for (let v = 0; v < vCount; v++) {
+      let sum = 0;
+      let count = 0;
+      let bad = false;
+      for (let k = 0; k < 4; k++) {
+        const w = part.skin.weights[v * 4 + k];
+        const j = part.skin.joints[v * 4 + k];
+        if (!Number.isFinite(w) || w < 0 || !Number.isInteger(j) || j < 0 || j >= rig.bones.length) {
+          bad = true;
+          continue;
+        }
+        sum += w;
+        if (w > 1e-6) {
+          count++;
+          used.add(j);
+        }
+      }
+      if (count > maxInfluences) maxInfluences = count;
+      if (bad || !Number.isFinite(sum) || Math.abs(sum - 1) > 1e-3) weightSumErrors++;
+    }
+  }
+  const out: RigSummary = {
+    bones: rig.bones.length,
+    roots: rig.roots.length,
+    skinnedParts,
+    maxInfluences,
+    weightSumErrors,
+    unusedBones: rig.bones.length - used.size,
+  };
+  if (Object.keys(rig.pose).length > 0) out.pose = rig.pose;
   return out;
 }
 
@@ -967,11 +1408,13 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
 
   const parts: CompiledPart[] = [];
   const names = new Set<string>();
+  const anchors: CompiledAnchor[] = [];
+  const rig = compileRigSpec(spec.rig);
   let nodeCount = 0;
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
 
-  function walk(node: SceneNode, parentWorld: Mat4, parentPath: string): CompiledNode {
+  function walk(node: SceneNode, parentWorld: Mat4, parentQuat: Quat, parentPath: string): CompiledNode {
     if (!node || typeof node !== "object") throw new Error(`${parentPath}: child node is not an object`);
     const name = assertName(node.name, `node under ${parentPath}`);
     const path = `${parentPath}/${name}`;
@@ -983,15 +1426,28 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
     const trs = normalizeTransform(node.transform, path);
     const matrix = trsMatrix(trs);
     const worldMatrix = mat4Multiply(parentWorld, matrix);
+    const worldQuat = quatMultiply(parentQuat, trs.q);
 
     if (node.kind === "group") {
       if (!Array.isArray(node.children)) throw new Error(`${path}: group children must be an array`);
-      const children = node.children.map((c) => walk(c, worldMatrix, path));
+      const children = node.children.map((c) => walk(c, worldMatrix, worldQuat, path));
       return { kind: "group", name, trs, matrix, worldMatrix, children };
+    }
+    if (node.kind === "anchor") {
+      const wp = transformPoint(worldMatrix, [0, 0, 0]);
+      anchors.push({
+        name,
+        path,
+        pos: cleanVec3(wp),
+        quat: [worldQuat[0] + 0, worldQuat[1] + 0, worldQuat[2] + 0, worldQuat[3] + 0],
+      });
+      return { kind: "anchor", name, trs, matrix, worldMatrix, children: [] };
     }
     if (node.kind === "part") {
       validateGeometry(node.geometry, path);
       const matIndex = materialIndex(node.material, path);
+      const allowed = resolveSkinBones(node.skin, rig, path);
+      const skin = allowed && rig ? computeSkinWeights(rig, allowed, node.geometry, worldMatrix) : undefined;
       const partIndex = parts.length;
       const geometry = node.geometry;
       const worldPos = new Float32Array(geometry.positions.length);
@@ -1020,6 +1476,7 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
         localMatrix: matrix,
         worldMatrix,
         normalMatrix: normalMatrix(worldMatrix),
+        ...(skin ? { skin } : {}),
       });
       return { kind: "part", name, trs, matrix, worldMatrix, children: [], partIndex };
     }
@@ -1030,9 +1487,10 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
   names.add(spec.name);
   nodeCount = 1;
   const rootWorld = mat4Identity();
+  const identityQuat: Quat = [0, 0, 0, 1];
   const built = flattenChildren(spec.build());
   if (built.length === 0) throw new Error(`Asset "${spec.name}" build() returned no nodes`);
-  const rootChildren = built.map((c) => walk(c, rootWorld, spec.name));
+  const rootChildren = built.map((c) => walk(c, rootWorld, identityQuat, spec.name));
   const root: CompiledNode = {
     kind: "group",
     name: spec.name,
@@ -1042,6 +1500,7 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
     children: rootChildren,
   };
   if (parts.length === 0) throw new Error(`Asset "${spec.name}" contains no parts`);
+  if (rig) nodeCount += rig.bones.length;
 
   const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
@@ -1088,6 +1547,8 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
       drawCalls: parts.length,
     },
     budget,
+    ...(rig ? { rig } : {}),
+    ...(anchors.length > 0 ? { anchors } : {}),
   };
 }
 

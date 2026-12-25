@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import type { AssetStats, CompiledAsset, CompiledPart, ResolvedBudget } from "./core.ts";
+import { rigSummary } from "./core.ts";
 import { mat4Identity, resolveMaterialSpec } from "./core.ts";
 import { smoothNormals } from "./geometry.ts";
 import { renderAscii } from "./render.ts";
@@ -12,9 +13,11 @@ import {
   type FormatName,
   type RawMaterial,
   type RawPrimitive,
+  type RawRigInfo,
   type RawScene,
   loadRawScene,
   readGlb,
+  readGltfAccessor,
   textureSummary,
 } from "./formats.ts";
 import { pngInfo } from "./maps.ts";
@@ -25,8 +28,8 @@ export interface CheckResult {
   detail: string;
 }
 
-const COMPONENT_BYTES: Record<number, number> = { 5123: 2, 5125: 4, 5126: 4 };
-const TYPE_COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+const COMPONENT_BYTES: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const TYPE_COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 
 /** Validate glTF JSON + BIN buffer (shared by .glb and .gltf). */
 export function validateGltfStructure(doc: any, bin: Uint8Array): string[] {
@@ -93,6 +96,31 @@ export function validateGltfStructure(doc: any, bin: Uint8Array): string[] {
         const tan = doc.accessors?.[tanIdx];
         if (!tan || tan.count !== pos.count || tan.type !== "VEC4" || tan.componentType !== 5126) {
           errors.push(`${where}: TANGENT must be float VEC4 matching POSITION count`);
+        }
+      }
+      const jntIdx = prim.attributes?.JOINTS_0;
+      const wgtIdx = prim.attributes?.WEIGHTS_0;
+      if ((jntIdx !== undefined) !== (wgtIdx !== undefined)) {
+        errors.push(`${where}: JOINTS_0 and WEIGHTS_0 must be paired`);
+      }
+      if (jntIdx !== undefined) {
+        const jnt = doc.accessors?.[jntIdx];
+        if (
+          !jnt || jnt.count !== pos.count || jnt.type !== "VEC4" ||
+          (jnt.componentType !== 5121 && jnt.componentType !== 5123)
+        ) {
+          errors.push(`${where}: JOINTS_0 must be unsigned byte/short VEC4 matching POSITION count`);
+        }
+      }
+      if (wgtIdx !== undefined) {
+        const wgt = doc.accessors?.[wgtIdx];
+        if (!wgt || wgt.count !== pos.count || wgt.type !== "VEC4" || wgt.componentType !== 5126) {
+          errors.push(`${where}: WEIGHTS_0 must be float VEC4 matching POSITION count`);
+        }
+      }
+      for (const key of Object.keys(prim.attributes ?? {})) {
+        if (/^(JOINTS|WEIGHTS)_[1-9]\d*$/.test(key)) {
+          errors.push(`${where}: ${key} exceeds 4 skin influences (only JOINTS_0/WEIGHTS_0 allowed)`);
         }
       }
       if (prim.material === undefined || !doc.materials?.[prim.material]) errors.push(`${where}: bad material`);
@@ -182,6 +210,96 @@ export function validateGltfStructure(doc: any, bin: Uint8Array): string[] {
   };
   for (const r of doc.scenes?.[0]?.nodes ?? []) visit(r);
   if (seen.size !== (doc.nodes ?? []).length) errors.push(`node graph: ${(doc.nodes ?? []).length - seen.size} unreachable node(s)`);
+
+  // Skins: joints, inverse bind matrices, optional skeleton.
+  const skins = doc.skins;
+  if (skins !== undefined) {
+    if (!Array.isArray(skins)) errors.push("skin: skins must be an array");
+    else {
+      skins.forEach((skin: any, si: number) => {
+        if (!skin || typeof skin !== "object") {
+          errors.push(`skin[${si}]: must be an object`);
+          return;
+        }
+        if (!Array.isArray(skin.joints) || skin.joints.length === 0) {
+          errors.push(`skin[${si}]: joints must be a non-empty array`);
+        } else {
+          const jointSet = new Set<number>();
+          for (const j of skin.joints) {
+            if (!Number.isInteger(j) || !doc.nodes?.[j]) errors.push(`skin[${si}]: bad joint node ${j}`);
+            else if (jointSet.has(j)) errors.push(`skin[${si}]: duplicate joint node ${j}`);
+            else jointSet.add(j);
+          }
+        }
+        if (skin.inverseBindMatrices === undefined) {
+          errors.push(`skin[${si}]: missing inverseBindMatrices`);
+        } else {
+          const acc = doc.accessors?.[skin.inverseBindMatrices];
+          if (!acc || acc.type !== "MAT4" || acc.componentType !== 5126) {
+            errors.push(`skin[${si}]: inverseBindMatrices must be float MAT4`);
+          } else if (Array.isArray(skin.joints) && acc.count !== skin.joints.length) {
+            errors.push(`skin[${si}]: inverseBindMatrices count ${acc.count} != joints ${skin.joints.length}`);
+          }
+        }
+        if (skin.skeleton !== undefined) {
+          if (!Number.isInteger(skin.skeleton) || !doc.nodes?.[skin.skeleton]) {
+            errors.push(`skin[${si}]: bad skeleton node ${skin.skeleton}`);
+          } else if (Array.isArray(skin.joints) && !skin.joints.includes(skin.skeleton)) {
+            errors.push(`skin[${si}]: skeleton node must be one of joints`);
+          }
+        }
+      });
+    }
+  }
+
+  // Nodes referencing skins + numeric JOINTS_0 / WEIGHTS_0 checks.
+  (doc.nodes ?? []).forEach((node: any, ni: number) => {
+    if (node.skin === undefined) return;
+    const skin = Array.isArray(skins) ? skins[node.skin] : undefined;
+    if (!skin) {
+      errors.push(`node[${ni}]: bad skin ${node.skin}`);
+      return;
+    }
+    if (node.mesh === undefined) {
+      errors.push(`node[${ni}]: skin without mesh`);
+      return;
+    }
+    const mesh = doc.meshes?.[node.mesh];
+    if (!mesh) return;
+    const joints = Array.isArray(skin.joints) ? skin.joints : [];
+    (mesh.primitives ?? []).forEach((prim: any, pi: number) => {
+      const attrs = prim.attributes ?? {};
+      if (attrs.JOINTS_0 === undefined || attrs.WEIGHTS_0 === undefined) {
+        errors.push(`node[${ni}]: skinned mesh missing JOINTS_0 or WEIGHTS_0`);
+        return;
+      }
+      const posAcc = doc.accessors?.[attrs.POSITION];
+      if (!posAcc) return;
+      const jVals = readGltfAccessor(doc, bin, attrs.JOINTS_0);
+      const wVals = readGltfAccessor(doc, bin, attrs.WEIGHTS_0);
+      if (!jVals || !wVals || jVals.length !== posAcc.count * 4 || wVals.length !== posAcc.count * 4) return;
+      let badJoint = 0;
+      let badWeight = 0;
+      let sumErrors = 0;
+      for (let v = 0; v < posAcc.count; v++) {
+        let sum = 0;
+        let localBad = false;
+        for (let k = 0; k < 4; k++) {
+          const j = jVals[v * 4 + k];
+          const w = wVals[v * 4 + k];
+          if (!Number.isInteger(j) || j < 0 || j >= joints.length) badJoint++;
+          if (!Number.isFinite(w) || w < 0) {
+            badWeight++;
+            localBad = true;
+          } else sum += w;
+        }
+        if (localBad || !Number.isFinite(sum) || Math.abs(sum - 1) > 1e-3) sumErrors++;
+      }
+      if (badJoint > 0) errors.push(`node[${ni}]: JOINTS_0 has ${badJoint} out-of-range joint index(es)`);
+      if (badWeight > 0) errors.push(`node[${ni}]: WEIGHTS_0 has ${badWeight} invalid weight(s)`);
+      if (sumErrors > 0) errors.push(`node[${ni}]: WEIGHTS_0 has ${sumErrors} vertex weight sum error(s)`);
+    });
+  });
   return errors;
 }
 
@@ -312,6 +430,20 @@ export function runChecks(asset: CompiledAsset, glb: Uint8Array): CheckResult[] 
       : structural.errors.slice(0, 3).join("; "),
   });
 
+  // 5. Rig / skinning (only for rig assets so non-rig check lists stay unchanged).
+  const rig = rigSummary(asset);
+  if (rig) {
+    const ok = rig.weightSumErrors === 0 && rig.maxInfluences <= 4 && rig.bones > 0 && structural.ok;
+    results.push({
+      id: "rig",
+      ok,
+      detail:
+        `${rig.bones} bone(s), ${rig.skinnedParts} skinned part(s), max ${rig.maxInfluences} influence(s), ` +
+        `${rig.weightSumErrors} weight sum error(s)` +
+        (rig.unusedBones > 0 ? `, ${rig.unusedBones} unused bone(s)` : ""),
+    });
+  }
+
   return results;
 }
 
@@ -359,6 +491,16 @@ export const GREMLINS: Record<string, { id: string; severity: Severity; title: s
   TF043: { id: "alpha-material", severity: "info", title: "Alpha-blended materials present", fix: "Alpha BLEND needs back-to-front sorting in engines; prefer opaque unless transparency is required." },
   TF044: { id: "duplicate-material-name", severity: "warning", title: "Material names are not unique", fix: "Rename materials or use distinct palette keys." },
   TF045: { id: "missing-uvs", severity: "error", title: "Textures referenced but geometry has no TEXCOORD_0", fix: "Generate UVs for textured materials or remove texture references." },
+  TF070: { id: "bad-rig", severity: "error", title: "Rig or bone hierarchy is invalid", fix: "Give every bone a unique name, valid parent (no cycles) and finite pos/rot vectors." },
+  TF071: { id: "missing-rig", severity: "error", title: "Part requests skinning without a rig", fix: "Add rig: { bones: [...] } or remove opts.skin from the part." },
+  TF072: { id: "bad-skin", severity: "error", title: "glTF skin definition is malformed", fix: "Check skins[].joints, inverseBindMatrices (float MAT4, count == joints.length) and node.skin." },
+  TF073: { id: "bad-joints", severity: "error", title: "JOINTS_0 accessor or joint index is invalid", fix: "Export JOINTS_0 as unsigned byte/short VEC4 with indices below skin.joints.length." },
+  TF074: { id: "bad-weights", severity: "error", title: "WEIGHTS_0 weights are invalid or not normalized", fix: "Normalize per-vertex weights to sum 1, keep 4 non-negative floats and drop zero influences." },
+  TF075: { id: "too-many-influences", severity: "warning", title: "More than 4 skin influences are present", fix: "Limit skinning to the top 4 influences per vertex (JOINTS_0/WEIGHTS_0 only)." },
+  TF076: { id: "unused-bone", severity: "warning", title: "Rig bone is not used by any skin weight", fix: "Skin geometry to the bone or remove the unused bone from the rig." },
+  TF077: { id: "bad-anchor", severity: "error", title: "Anchor/socket node is malformed", fix: "Give every anchor a unique non-empty name and valid transform." },
+  TF078: { id: "skinned-mesh-missing-weights", severity: "error", title: "Skinned mesh is missing JOINTS_0/WEIGHTS_0", fix: "Skin the part with opts.skin or remove node.skin from the mesh node." },
+  TF079: { id: "bad-rig-pose", severity: "error", title: "Rig preview pose override is invalid", fix: "Use rig.pose { boneName: [rx, ry, rz] } with finite Euler radians for existing bones." },
 };
 
 export function makeGremlin(code: string, detail: string, count = 1): Gremlin {
@@ -511,6 +653,14 @@ function joinDetails(items: string[], max = 2): string {
 
 function classifyStructureError(e: string): string {
   if (e.startsWith("container:") || e.startsWith("asset.") || e.startsWith("buffer") || e.startsWith("expected exactly") || e.startsWith("missing bufferViews")) return "TF003";
+  if (e.includes("skinned mesh missing JOINTS_0 or WEIGHTS_0")) return "TF078";
+  if (/JOINTS_[1-9]\d*/.test(e) || /WEIGHTS_[1-9]\d*/.test(e)) return "TF075";
+  if (e.includes("JOINTS_0") || e.startsWith("JOINTS_")) return "TF073";
+  if (e.includes("WEIGHTS_0") || e.startsWith("WEIGHTS_")) return "TF074";
+  if (e.startsWith("skin") || e.startsWith("skin[") || e.includes("skin")) return "TF072";
+  if (e.startsWith("anchor")) return "TF077";
+  if (e.startsWith("rig.pose")) return "TF079";
+  if (e.startsWith("rig")) return "TF070";
   if (e.startsWith("node") || e.startsWith("scene")) return "TF016";
   if (e.startsWith("material")) return "TF018";
   if (/min\/max|min exceeds|missing POSITION|POSITION must|NORMAL mismatch|indices must|index count|index \d+ >=/.test(e)) return "TF014";
@@ -590,6 +740,11 @@ export function diagnoseRaw(raw: RawScene, structureErrors: string[] = []): RawD
   if (alphaCount > 0) gremlins.push(makeGremlin("TF043", `${alphaCount} material(s) with alpha < 1`, alphaCount));
   if (texturedNoUv > 0) gremlins.push(makeGremlin("TF045", `${texturedNoUv} textured primitive(s) without UVs`, texturedNoUv));
 
+  // Rig / skin data (stats parsed from glTF skins + JOINTS_0/WEIGHTS_0).
+  if (raw.rig && raw.rig.weightSumErrors > 0 && !gremlins.some((g) => g.code === "TF074")) {
+    gremlins.push(makeGremlin("TF074", `${raw.rig.weightSumErrors} vertex weight sum error(s)`, raw.rig.weightSumErrors));
+  }
+
   // Checks (short list for inspect/report).
   const checks: CheckResult[] = [];
   const geomOk = analysis.nonFinite === 0 && analysis.nonUnitNormals === 0 && analysis.degenerate === 0 && analysis.badIndices === 0 && analysis.windingMismatch === 0;
@@ -612,6 +767,18 @@ export function diagnoseRaw(raw: RawScene, structureErrors: string[] = []): RawD
       id: "gltf-structure",
       ok: structureErrors.length === 0,
       detail: structureErrors.length === 0 ? "valid glTF 2.0 structure" : joinDetails(structureErrors, 2),
+    });
+  }
+  if (raw.rig) {
+    const r = raw.rig;
+    const rigOk = r.bones > 0 && r.maxInfluences <= 4 && r.weightSumErrors === 0 && structureErrors.length === 0;
+    checks.push({
+      id: "rig",
+      ok: rigOk,
+      detail:
+        `${r.bones} bone(s), ${r.skinnedParts} skinned part(s), max ${r.maxInfluences} influence(s), ` +
+        `${r.weightSumErrors} weight sum error(s)` +
+        (r.unusedBones > 0 ? `, ${r.unusedBones} unused bone(s)` : ""),
     });
   }
   return { analysis, checks, gremlins };
@@ -638,6 +805,8 @@ export interface InspectResult {
   textures?: Array<{ name: string; role: string; width: number; height: number; bytes: number }>;
   /** Approximate texel density: texels per metre across mapped surfaces. */
   texelDensity?: number;
+  /** Rig/skin statistics when the file contains glTF skins or bone weights. */
+  rig?: RawRigInfo;
   ascii?: string;
 }
 
@@ -802,6 +971,7 @@ export function inspectFile(filePath: string, opts: InspectOptions = {}): Inspec
     topParts,
     ...(textures !== undefined ? { textures } : {}),
     ...(texelDensity !== undefined ? { texelDensity } : {}),
+    ...(raw.rig !== undefined ? { rig: raw.rig } : {}),
     ...(ascii !== undefined ? { ascii } : {}),
   };
 }
@@ -833,6 +1003,9 @@ export function diagnoseAsset(asset: CompiledAsset, glb: Uint8Array): AssetDiagn
   for (const c of checks) {
     if (!c.ok && CHECK_GREMLIN[c.id]) diag.gremlins.push(makeGremlin(CHECK_GREMLIN[c.id], c.detail, 1));
     if (!c.ok && c.id === "bounds") diag.gremlins.push(makeGremlin("TF030", c.detail, 1));
+    if (!c.ok && c.id === "rig" && !diag.gremlins.some((g) => ["TF070", "TF072", "TF073", "TF074", "TF075", "TF078"].includes(g.code))) {
+      diag.gremlins.push(makeGremlin("TF074", c.detail, 1));
+    }
   }
   const rank: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
   diag.gremlins.sort((a, b) => rank[a.severity] - rank[b.severity]);

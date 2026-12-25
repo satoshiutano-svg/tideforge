@@ -14,6 +14,9 @@ import {
   type ResolvedBudget,
   compileAsset,
   isAssetDef,
+  quatToEulerXYZ,
+  rigSummary,
+  type RigSummary,
 } from "./core.ts";
 import type { Rgb } from "./core.ts";
 import * as coreRuntime from "./core.ts";
@@ -97,10 +100,17 @@ export interface BuildOptions {
 
 export interface ManifestNode {
   name: string;
-  kind: "group" | "part";
+  kind: "group" | "part" | "anchor";
   material?: string;
   triangles?: number;
   children?: ManifestNode[];
+}
+
+export interface ManifestAnchor {
+  name: string;
+  path: string;
+  pos: [number, number, number];
+  rot: [number, number, number];
 }
 
 export interface AssetManifest {
@@ -154,6 +164,10 @@ export interface AssetManifest {
   }>;
   /** Embedded texture inventory (legacy textures and procedural PBR maps). */
   textures?: TextureSummary;
+  /** Skeleton/skin summary (only when the recipe defines a rig). */
+  rig?: RigSummary;
+  /** Named empty anchor/socket nodes (only when the scene contains anchors). */
+  anchors?: ManifestAnchor[];
   hierarchy: ManifestNode;
 }
 
@@ -237,6 +251,10 @@ export async function loadRecipe(recipePath: string): Promise<{ spec: AssetDef; 
   return { spec, resolvedPath: resolved };
 }
 
+function round4(v: number): number {
+  return Number(v.toFixed(4));
+}
+
 function manifestNode(asset: CompiledAsset, node: CompiledNode): ManifestNode {
   if (node.kind === "part" && node.partIndex !== undefined) {
     const p = asset.parts[node.partIndex];
@@ -247,6 +265,7 @@ function manifestNode(asset: CompiledAsset, node: CompiledNode): ManifestNode {
       triangles: p.geometry.indices.length / 3,
     };
   }
+  if (node.kind === "anchor") return { name: node.name, kind: "anchor" };
   const out: ManifestNode = { name: node.name, kind: "group" };
   if (node.children.length > 0) out.children = node.children.map((c) => manifestNode(asset, c));
   return out;
@@ -641,6 +660,23 @@ export function buildAssetSpec(spec: AssetDef, opts: BuildOptions = {}, _recipeP
       const tex = textureSummary(asset);
       return tex.count > 0 ? { textures: tex } : {};
     })(),
+    ...(() => {
+      const rig = rigSummary(asset);
+      return rig ? { rig } : {};
+    })(),
+    ...(asset.anchors && asset.anchors.length > 0
+      ? {
+          anchors: asset.anchors.map((a) => {
+            const rot = quatToEulerXYZ(a.quat);
+            return {
+              name: a.name,
+              path: a.path,
+              pos: [round4(a.pos[0]), round4(a.pos[1]), round4(a.pos[2])] as [number, number, number],
+              rot: [round4(rot[0]), round4(rot[1]), round4(rot[2])] as [number, number, number],
+            };
+          }),
+        }
+      : {}),
     hierarchy: manifestNode(asset, asset.root),
   };
 

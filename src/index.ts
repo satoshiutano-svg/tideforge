@@ -2,17 +2,20 @@
 
 export {
   TAU, DEG, v3, add, sub, scale, dot, cross, length, vec3Dist, normalize, mix,
-  mat4Identity, mat4Multiply, normalizeQuat, quatMultiply, quatFromEulerXYZ, quatFromTo, quatLookAt,
+  mat4Identity, mat4Multiply, normalizeQuat, quatMultiply, quatFromEulerXYZ, quatToEulerXYZ, quatFromTo, quatLookAt,
   composeMatrix, transformPoint, transformDirection, normalMatrix, applyNormalMatrix,
   clamp, lerp, parseColor, rgbToHex, srgbToLinear, linearToSrgb, linearize, hexToLinear, hexToSrgb,
-  defineAsset, group, part, at, place, compileAsset, isAssetDef, resolveMaterialSpec,
+  defineAsset, group, part, anchor, at, place, compileAsset, isAssetDef, resolveMaterialSpec,
+  computeBoneWorldMatrices, rigSummary,
   DEFAULT_BUDGET, boundsDiagonal, TEXTURE_KINDS, texturePattern, boxUv,
   MAP_SIZES, DEFAULT_MAP_SIZE,
 } from "./core.ts";
 export type {
   Vec3, Mat4, Quat, TransformInput, Rgb, ColorInput, TextureKind, MaterialSpec, MaterialRef, Transform,
-  MaterialMaps, MapSize, GroupNode, PartNode, SceneNode, SceneChild, Budget, AssetSpec, AssetDef,
-  AssetStats, Bounds, CompiledAsset, CompiledNode, CompiledPart, ResolvedMaterial, ResolvedBudget, TRS,
+  MaterialMaps, MapSize, GroupNode, PartNode, AnchorNode, PartOptions, SceneNode, SceneChild, Budget,
+  AssetSpec, AssetDef, BoneSpec, RigSpec, SkinSpec,
+  AssetStats, Bounds, CompiledAsset, CompiledNode, CompiledPart, CompiledSkinWeights,
+  CompiledBone, CompiledRig, CompiledAnchor, RigSummary, ResolvedMaterial, ResolvedBudget, TRS,
   ViewPreset, ResolvedView,
 } from "./core.ts";
 
@@ -33,8 +36,8 @@ export {
   loadRawScene, parseGltfDocument, parseObj, parseMtl, parseStl, parsePly, textureSummary,
 } from "./formats.ts";
 export type {
-  GlbBuildResult, GltfDocument, GltfCamera, FormatName, WrittenFormat, RawScene, RawPrimitive,
-  RawMaterial, LoadedScene, BakedPart, TextureSummary, TextureImageInfo,
+  GlbBuildResult, GltfDocument, GltfCamera, GltfNode, GltfSkin, FormatName, WrittenFormat, RawScene,
+  RawPrimitive, RawMaterial, RawRigInfo, LoadedScene, BakedPart, TextureSummary, TextureImageInfo,
 } from "./formats.ts";
 
 export { getMapData, getMapPng, pngInfo } from "./maps.ts";
@@ -66,8 +69,8 @@ export {
   renderCustomViews, renderViewsTileWorker, viewsTotalSize, VIEW_MODES,
 } from "./build.ts";
 export type {
-  AssetManifest, BuildOptions, BuildResult, BuildFiles, CheckOnlyResult, ManifestNode, PreviewKind,
-  CustomViewOptions, CustomViewResult, CustomViewFile,
+  AssetManifest, BuildOptions, BuildResult, BuildFiles, CheckOnlyResult, ManifestNode, ManifestAnchor,
+  PreviewKind, CustomViewOptions, CustomViewResult, CustomViewFile,
 } from "./build.ts";
 export type { UvTransformOptions, UvBoxOptions, UvPlanarOptions, UvCylindricalOptions, UvSphericalOptions } from "./geometry.ts";
 
