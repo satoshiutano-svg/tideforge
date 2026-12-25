@@ -94,7 +94,7 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 
 - Previews come from a CPU rasterizer with a fixed studio rig — great for checking and presenting an asset, not for offline film rendering.
 - v0.1.0 is static geometry and materials: no keyframe animation, rigging or explorable environments yet.
-- The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux/macOS, tiny float tolerance on Windows). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
+- The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux and Apple Silicon, tiny float tolerance on Windows and Intel macOS). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
 
 ## License
 

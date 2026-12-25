@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Node <-> tiny binary parity suite. Build first with `npm run binary`, then:
 //   node scripts/parity-tiny.mjs [--bin path] [--gates] [--keep]
-// Checks identical outputs (GLB/manifest/formats byte-identical on Linux/macOS, tight
-// numeric tolerance on Windows where UCRT and V8 libm differ in the last float bit;
-// preview PNGs pixel-identical), CLI commands, spawned preview workers and MCP over stdio.
+// Checks identical outputs (GLB/manifest/formats byte-identical on Linux and Apple
+// Silicon, tight numeric tolerance on Windows and Intel macOS where system libm and V8
+// differ in the last float bit; preview PNGs pixel-identical), CLI commands, spawned
+// preview workers and MCP over stdio.
 // --gates also enforces the Phase F speed gates (check <=1s, build <=2s, view <=5s).
 
 import { spawnSync } from "node:child_process";
@@ -16,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const IS_WIN = process.platform === "win32";
+const FLOAT_TOLERANT = IS_WIN || (process.platform === "darwin" && process.arch === "x64");
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
   const i = argv.indexOf(name);
@@ -132,9 +134,10 @@ function jsonDiff(a, b, where = "$", rel = JSON_REL, abs = JSON_ABS) {
   return `${where}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`;
 }
 
-// Windows (MinGW/UCRT) and V8 use different libm trig/pow implementations: math results can
-// differ in the last float bit. On Linux/macOS the outputs are byte-identical; on Windows
-// compare JSON numbers and float32 payloads with a small tolerance, all other bytes exact.
+// Windows (MinGW/UCRT), Intel macOS and V8 use different libm trig/pow implementations:
+// math results can differ in the last float bit. On Linux and Apple Silicon the outputs are
+// byte-identical; on Windows and Intel macOS compare JSON numbers and float32 payloads with
+// a small tolerance, all other bytes exact.
 function sameGltfBin(doc, a, b, label) {
   if (a.length !== b.length) throw new Error(`${label}: binary buffers differ in size (${a.length} vs ${b.length})`);
   const da = new DataView(a.buffer, a.byteOffset, a.byteLength);
@@ -308,12 +311,12 @@ function sameFile(fileA, fileB) {
       const binA = fs.readFileSync(path.join(path.dirname(fileA), uri));
       const binB = fs.readFileSync(path.join(path.dirname(fileB), uri));
       if (a.equals(b) && binA.equals(binB)) return `${label} + ${uri} ${a.length + binA.length}B`;
-      if (!IS_WIN) throw new Error(binA.equals(binB) ? `${label} differs (${a.length} vs ${b.length} bytes)` : `${uri} differs (${binA.length} vs ${binB.length} bytes)`);
+      if (!FLOAT_TOLERANT) throw new Error(binA.equals(binB) ? `${label} differs (${a.length} vs ${b.length} bytes)` : `${uri} differs (${binA.length} vs ${binB.length} bytes)`);
       return sameGltfTol(fileA, fileB, label);
     }
   }
   if (a.equals(b)) return `${label} ${a.length}B`;
-  if (IS_WIN) {
+  if (FLOAT_TOLERANT) {
     if (label === "manifest.json") {
       const glb = JSON.parse(a.toString("utf8")).files?.glb ?? "";
       return sameManifest(path.dirname(fileA), path.dirname(fileB), glb);
@@ -333,7 +336,7 @@ function sameManifest(dirA, dirB, glbName) {
   const a = fs.readFileSync(fileA);
   const b = fs.readFileSync(fileB);
   if (a.equals(b)) return `manifest.json ${a.length}B`;
-  if (!IS_WIN) throw new Error(`manifest.json differs (${a.length} vs ${b.length} bytes)`);
+  if (!FLOAT_TOLERANT) throw new Error(`manifest.json differs (${a.length} vs ${b.length} bytes)`);
   const ma = JSON.parse(a.toString("utf8"));
   const mb = JSON.parse(b.toString("utf8"));
   for (const [m, dir, side] of [[ma, dirA, "node"], [mb, dirB, "tiny"]]) {
@@ -406,6 +409,21 @@ check("--version", () => {
   return sameText(n.stdout, t.stdout, "version output") + ` (${t.ms.toFixed(0)} ms)`;
 });
 
+function sameCheckJson(a, b) {
+  const ja = JSON.parse(a);
+  const jb = JSON.parse(b);
+  const ba = ja.glbBytes;
+  const bb = jb.glbBytes;
+  delete ja.glbBytes;
+  delete jb.glbBytes;
+  const d = jsonDiff(ja, jb, "check JSON");
+  if (d) throw new Error(d);
+  if (!Number.isInteger(ba) || !Number.isInteger(bb)) throw new Error("check JSON: glbBytes missing");
+  // Last-bit float differences can change JSON number length and GLB chunk padding.
+  if (Math.abs(ba - bb) > 64 || (ba - bb) % 4 !== 0) throw new Error(`check JSON: glbBytes differ beyond JSON padding (${ba} vs ${bb})`);
+  return ba === bb ? `check JSON identical (${b.length} chars)` : `check JSON tolerant match (glbBytes ${ba} vs ${bb})`;
+}
+
 // 2) check --json (sloop gate)
 let checkMs = null;
 check("check recipes/sloop_hull.ts --json", () => {
@@ -413,7 +431,8 @@ check("check recipes/sloop_hull.ts --json", () => {
   const t = runTiny(["check", "recipes/sloop_hull.ts", "--json"]);
   expect(t.status === 0, `tiny exit ${t.status}: ${t.stderr}`);
   checkMs = t.ms;
-  return sameText(n.stdout, t.stdout, "check JSON") + ` (${t.ms.toFixed(0)} ms)`;
+  const same = FLOAT_TOLERANT ? sameCheckJson(n.stdout, t.stdout) : sameText(n.stdout, t.stdout, "check JSON");
+  return same + ` (${t.ms.toFixed(0)} ms)`;
 });
 
 // 3) Default build (sloop gate): GLB + manifest byte-identical
