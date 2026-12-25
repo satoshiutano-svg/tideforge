@@ -260,7 +260,7 @@ test("GLB exports bone hierarchy, skin, inverse bind matrices, JOINTS_0/WEIGHTS_
   const glb = buildGlb(asset).glb;
   const valid = validateGlbStructure(glb);
   assert.equal(valid.ok, true, valid.errors.join("; "));
-  const { json: doc, bin } = buildGltfDocument(asset);
+  const { doc, bin } = buildGltfDocument(asset);
 
   assert.equal(doc.skins?.length, 1);
   const skin = doc.skins![0];
@@ -313,7 +313,9 @@ test("GLB exports bone hierarchy, skin, inverse bind matrices, JOINTS_0/WEIGHTS_
   const attrs = prim.attributes;
   const posAcc = doc.accessors[attrs.POSITION];
   const vCount = posAcc.count;
-  assert.ok(attrs.NORMAL !== undefined && attrs.TEXCOORD_0 !== undefined && attrs.TANGENT !== undefined);
+  assert.ok(attrs.NORMAL !== undefined && attrs.TEXCOORD_0 !== undefined);
+  const packMesh = doc.meshes[packNode.mesh!];
+  assert.ok(packMesh.primitives[0].attributes.TANGENT !== undefined);
   const jAcc = doc.accessors[attrs.JOINTS_0];
   const wAcc = doc.accessors[attrs.WEIGHTS_0];
   assert.equal(jAcc.type, "VEC4");
