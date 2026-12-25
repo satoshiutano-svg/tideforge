@@ -21,17 +21,17 @@ One self-contained recipe → realistic, textured **GLB** (plus glTF, OBJ, STL, 
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 ![Single binary](https://img.shields.io/badge/single_binary-~3_MB-blueviolet.svg)
 
-<img src="docs/media/car.png" width="620" alt="Orange wedge supercar render built from one TypeScript recipe with textured PBR materials">
+<img src="docs/media/turntable.gif" width="420" alt="360° turntable of the 72-part sloop hull built from one TypeScript recipe">
 
-<sub>Wedge supercar from `examples/lambo_gt.ts` — one TypeScript recipe, textured PBR materials, rendered by Tideforge's own CPU renderer.</sub>
+<sub>The 72-part sloop hull from `recipes/sloop_hull.ts`, built and rendered by Tideforge's own CPU renderer.</sub>
 
 </div>
 
 <p align="center">
   <img src="docs/media/bench.png" width="300" alt="Teak and wrought-iron garden bench render">
   &nbsp;&nbsp;
-  <img src="docs/media/lantern.png" width="300" alt="Brass and oak storm lantern render">
-  <br><sub>Garden bench <code>examples/garden_bench.ts</code> &nbsp;·&nbsp; Storm lantern <code>examples/lantern.ts</code></sub>
+  <img src="docs/media/car.png" width="300" alt="Orange wedge supercar render built from one TypeScript recipe with textured PBR materials">
+  <br><sub>Garden bench <code>examples/garden_bench.ts</code> &nbsp;·&nbsp; Wedge supercar <code>examples/lambo_gt.ts</code></sub>
 </p>
 
 ---
