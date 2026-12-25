@@ -18,11 +18,14 @@ import {
 import type { Rgb } from "./core.ts";
 import * as coreRuntime from "./core.ts";
 import * as geometryRuntime from "./geometry.ts";
+import * as mapsRuntime from "./maps.ts";
 import {
   FORMAT_NAMES,
   GENERATOR,
   type FormatName,
+  type TextureSummary,
   buildGlb,
+  textureSummary,
   writeFormatFiles,
 } from "./formats.ts";
 import {
@@ -141,7 +144,16 @@ export interface AssetManifest {
     emissive?: string;
     emissiveStrength?: number;
     texture?: string;
+    maps?: {
+      albedo?: string;
+      normal?: string;
+      orm?: string;
+      normalScale?: number;
+    };
+    mapSize?: number;
   }>;
+  /** Embedded texture inventory (legacy textures and procedural PBR maps). */
+  textures?: TextureSummary;
   hierarchy: ManifestNode;
 }
 
@@ -149,7 +161,7 @@ export interface AssetManifest {
 // Recipe loader (no module resolution: works in Node source and in a single binary)
 // ---------------------------------------------------------------------------
 
-const RECIPE_RUNTIME: Record<string, unknown> = { ...coreRuntime, ...geometryRuntime };
+const RECIPE_RUNTIME: Record<string, unknown> = { ...coreRuntime, ...geometryRuntime, ...mapsRuntime };
 
 function stripTypeScript(source: string): string {
   const g = globalThis as any;
@@ -600,17 +612,35 @@ export function buildAssetSpec(spec: AssetDef, opts: BuildOptions = {}, _recipeP
     budget: asset.budget,
     checksPassed: checksOk,
     checks,
-    materials: asset.materials.map((m) => ({
-      name: m.name,
-      color: m.colorHex,
-      linear: m.linear.map((v) => Number(v.toFixed(5))) as Rgb,
-      roughness: m.roughness,
-      metallic: m.metallic,
-      alpha: m.alpha,
-      doubleSided: m.doubleSided,
-      ...(m.emissiveHex ? { emissive: m.emissiveHex, emissiveStrength: m.emissiveStrength } : {}),
-      ...(m.texture ? { texture: m.texture } : {}),
-    })),
+    materials: asset.materials.map((m) => {
+      const hasMaps = m.maps.albedo !== null || m.maps.normal !== null || m.maps.orm !== null;
+      return {
+        name: m.name,
+        color: m.colorHex,
+        linear: m.linear.map((v) => Number(v.toFixed(5))) as Rgb,
+        roughness: m.roughness,
+        metallic: m.metallic,
+        alpha: m.alpha,
+        doubleSided: m.doubleSided,
+        ...(m.emissiveHex ? { emissive: m.emissiveHex, emissiveStrength: m.emissiveStrength } : {}),
+        ...(m.texture ? { texture: m.texture } : {}),
+        ...(hasMaps
+          ? {
+              maps: {
+                ...(m.maps.albedo ? { albedo: m.maps.albedo } : {}),
+                ...(m.maps.normal ? { normal: m.maps.normal } : {}),
+                ...(m.maps.orm ? { orm: m.maps.orm } : {}),
+                ...(m.maps.normalScale !== 1 ? { normalScale: m.maps.normalScale } : {}),
+              },
+              mapSize: m.mapSize,
+            }
+          : {}),
+      };
+    }),
+    ...(() => {
+      const tex = textureSummary(asset);
+      return tex.count > 0 ? { textures: tex } : {};
+    })(),
     hierarchy: manifestNode(asset, asset.root),
   };
 

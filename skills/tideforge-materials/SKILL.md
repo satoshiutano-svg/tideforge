@@ -71,6 +71,6 @@ palette: {
 - **Metallic:** real metals 0.85–0.95; wood, stone, brick, concrete, cloth, leather, rubber, plastic, ceramic, glass 0–0.05 (dark glass 0.1); painted metal 0–0.2.
 - **Roughness:** polished metal/glass/ceramic 0.05–0.3; brushed metal 0.3–0.5; paint/plastic 0.35–0.5; wood 0.65–0.85; stone/brick/concrete 0.8–0.92; fabric/leather/rubber 0.7–0.95.
 - **Colors** from the reference: 3–5 muted dominant hex values + one accent, no neon. Split panels/trim into separate keys for tonal variation.
-- **Textures** are tileable, embedded in the GLB (box-projected 0.5 tiles/m) and drawn in previews. Built-in geometry gets UVs automatically; `TF045` = textured geometry without UVs.
+- **Textures** are tileable, embedded in the GLB on authored UVs (1 unit = 1 m) and drawn in previews. Built-in geometry gets UVs automatically; `TF045` = textured geometry without UVs. Add `maps:{albedo?,normal?,orm?,normalScale?}` for PBR maps.
 - **Alpha** (`alpha < 1`) exports BLEND; use only for glass/water/fx and add `doubleSided: true`. **Emissive:** lamps/windows/flames → `emissive: "#ff9d2e", emissiveStrength: 0.5–1.5`.
 - Unused palette keys warn (`TF042`) — delete or use them; keys lowercase/camelCase, unique.

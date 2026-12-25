@@ -5,6 +5,8 @@
 
 import { deflateSync } from "node:zlib";
 import { type Rgb, type Bounds, type CompiledAsset, type ResolvedMaterial, type TextureKind, DEG, type Vec3, applyNormalMatrix, cross, normalize, parseColor, texturePattern, transformPoint } from "./core.ts";
+import { ensureGeometryUv } from "./geometry.ts";
+import { getMapData } from "./maps.ts";
 import {
   FONT_ALPHA_B64,
   FONT_ATLAS_WIDTH,
@@ -24,7 +26,13 @@ interface RenderPart {
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
+  uvs: Float32Array;
   material: number;
+}
+
+interface MapTex {
+  size: number;
+  levels: Array<{ size: number; data: Float32Array }>;
 }
 
 interface RenderMaterial {
@@ -46,6 +54,12 @@ interface RenderMaterial {
   eg: number;
   eb: number;
   tex: TextureKind | null;
+  albedoMap: MapTex | null;
+  normalMap: MapTex | null;
+  ormMap: MapTex | null;
+  mapSize: number;
+  normalScale: number;
+  specLuts: Float32Array[] | null;
   /** Precomputed x^power * specNorm table (1024 steps) for cheap specular. */
   specLut: Float32Array;
 }
@@ -58,6 +72,86 @@ function makeSpecLut(power: number, specNorm: number): Float32Array {
     lut[i] = Math.pow(i / (SPEC_LUT_N - 1), power) * specNorm;
   }
   return lut;
+}
+
+const SRGB_TO_LINEAR = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const c = i / 255;
+  SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+const mapTexCache = new Map<string, MapTex>();
+
+function getMapTex(kind: TextureKind, channel: "albedo" | "normal" | "orm", size: number): MapTex {
+  const key = `${kind}:${channel}:${size}`;
+  const hit = mapTexCache.get(key);
+  if (hit) return hit;
+  const pixels = getMapData(kind, channel, size as 256 | 512 | 1024 | 2048);
+  const baseData = new Float32Array(size * size * 3);
+  for (let i = 0; i < size * size; i++) {
+    const o = i * 4;
+    let r = pixels[o] / 255, g = pixels[o + 1] / 255, b = pixels[o + 2] / 255;
+    if (channel === "albedo") {
+      r = SRGB_TO_LINEAR[pixels[o]];
+      g = SRGB_TO_LINEAR[pixels[o + 1]];
+      b = SRGB_TO_LINEAR[pixels[o + 2]];
+    } else if (channel === "normal") {
+      r = r * 2 - 1;
+      g = g * 2 - 1;
+      b = b * 2 - 1;
+    }
+    baseData[i * 3] = r;
+    baseData[i * 3 + 1] = g;
+    baseData[i * 3 + 2] = b;
+  }
+  const levels: MapTex["levels"] = [{ size, data: baseData }];
+  let curSize = size;
+  let prev = baseData;
+  for (let l = 1; l < 4 && curSize > 16; l++) {
+    const ns = curSize >> 1;
+    const next = new Float32Array(ns * ns * 3);
+    for (let y = 0; y < ns; y++) {
+      for (let x = 0; x < ns; x++) {
+        const a = (y * 2 * curSize + x * 2) * 3;
+        const b = (y * 2 * curSize + x * 2 + 1) * 3;
+        const c = ((y * 2 + 1) * curSize + x * 2) * 3;
+        const d = ((y * 2 + 1) * curSize + x * 2 + 1) * 3;
+        const o = (y * ns + x) * 3;
+        next[o] = 0.25 * (prev[a] + prev[b] + prev[c] + prev[d]);
+        next[o + 1] = 0.25 * (prev[a + 1] + prev[b + 1] + prev[c + 1] + prev[d + 1]);
+        next[o + 2] = 0.25 * (prev[a + 2] + prev[b + 2] + prev[c + 2] + prev[d + 2]);
+      }
+    }
+    levels.push({ size: ns, data: next });
+    prev = next;
+    curSize = ns;
+  }
+  const tex = { size, levels };
+  mapTexCache.set(key, tex);
+  return tex;
+}
+
+/** Bilinear wrap sample of a map level into out[0..2]. */
+function sampleMapTex(tex: MapTex, level: number, u: number, v: number, out: Float32Array): void {
+  const lv = tex.levels[level < 0 ? 0 : level >= tex.levels.length ? tex.levels.length - 1 : level];
+  const size = lv.size;
+  const data = lv.data;
+  const fx = u * size - 0.5;
+  const fy = v * size - 0.5;
+  const ix = Math.floor(fx);
+  const iy = Math.floor(fy);
+  const ax = fx - ix;
+  const ay = fy - iy;
+  const mask = size - 1;
+  const x0 = ix & mask, x1 = (ix + 1) & mask;
+  const y0 = iy & mask, y1 = (iy + 1) & mask;
+  const i00 = (y0 * size + x0) * 3, i10 = (y0 * size + x1) * 3;
+  const i01 = (y1 * size + x0) * 3, i11 = (y1 * size + x1) * 3;
+  for (let c = 0; c < 3; c++) {
+    const top = data[i00 + c] + (data[i10 + c] - data[i00 + c]) * ax;
+    const bot = data[i01 + c] + (data[i11 + c] - data[i01 + c]) * ax;
+    out[c] = top + (bot - top) * ay;
+  }
 }
 
 function sampleSpecLut(lut: Float32Array, ndh: number): number {
@@ -111,6 +205,18 @@ function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
   const [r, g, b] = m.linear;
   const [sr, sg, sb] = parseColor(m.colorHex);
   const e = m.emissiveLinear;
+  const albedoMap = m.maps.albedo ? getMapTex(m.maps.albedo, "albedo", m.mapSize) : null;
+  const normalMap = m.maps.normal ? getMapTex(m.maps.normal, "normal", m.mapSize) : null;
+  const ormMap = m.maps.orm ? getMapTex(m.maps.orm, "orm", m.mapSize) : null;
+  let specLuts: Float32Array[] | null = null;
+  if (ormMap) {
+    specLuts = [];
+    for (let i = 0; i < 16; i++) {
+      const rg = Math.max(0.04, i / 15);
+      const pw = Math.min(256, Math.max(2, 2 / Math.pow(rg, 4) - 2));
+      specLuts.push(makeSpecLut(pw, Math.min(10, Math.max(0.6, (pw + 8) / 16))));
+    }
+  }
   return {
     doubleSided: m.doubleSided,
     r,
@@ -130,6 +236,12 @@ function prepareMaterial(m: ResolvedMaterial): RenderMaterial {
     eg: e ? e[1] * m.emissiveStrength : 0,
     eb: e ? e[2] * m.emissiveStrength : 0,
     tex: m.texture,
+    albedoMap,
+    normalMap,
+    ormMap,
+    mapSize: m.mapSize,
+    normalScale: m.maps.normalScale,
+    specLuts,
     specLut: makeSpecLut(power, Math.min(10, Math.max(0.6, (power + 8) / 16))),
   };
 }
@@ -214,7 +326,7 @@ export function prepareScene(asset: CompiledAsset): PreparedScene {
       normals[i * 3 + 1] = wn[1];
       normals[i * 3 + 2] = wn[2];
     }
-    return { positions, normals, indices: src.indices, material: p.material };
+    return { positions, normals, indices: src.indices, uvs: ensureGeometryUv(src), material: p.material };
   });
   return {
     asset,
@@ -771,9 +883,17 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
     const specLut = clay ? CLAY_SPEC_LUT : mat.specLut;
     const er = clay ? 0 : mat.er, eg = clay ? 0 : mat.eg, eb = clay ? 0 : mat.eb;
     const doubleSided = mat.doubleSided;
-    const texMips = mat.tex !== null && (mode === "beauty" || mode === "albedo") ? getTextureMips(mat.tex) : null;
+    const legacyMips = mat.tex !== null && (mode === "beauty" || mode === "albedo") ? getTextureMips(mat.tex) : null;
+    const albedoTex = mode === "beauty" || mode === "albedo" ? mat.albedoMap : null;
+    const normalTex = mode === "beauty" ? mat.normalMap : null;
+    const ormTex = mode === "beauty" ? mat.ormMap : null;
+    const UV = part.uvs;
+    const hasUv = UV.length >= vCount * 2;
     const envK = (0.42 + 0.58 * mat.metal) * (0.55 + 0.45 * (1 - mat.rough));
     const sheenK = 0.16 + 0.34 * (1 - mat.rough);
+    const mapSample = new Float32Array(3);
+    const normalSample = new Float32Array(3);
+    const ormSample = new Float32Array(3);
 
     for (let t = 0; t < idx.length; t += 3) {
       const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
@@ -829,6 +949,49 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
       const nx1 = Nn[i1 * 3], ny1 = Nn[i1 * 3 + 1], nz1 = Nn[i1 * 3 + 2];
       const nx2 = Nn[i2 * 3], ny2 = Nn[i2 * 3 + 1], nz2 = Nn[i2 * 3 + 2];
 
+      // Triangle UVs + tangent frame (for normal-mapped materials).
+      const uv0u = hasUv ? UV[i0 * 2] : 0, uv0v = hasUv ? UV[i0 * 2 + 1] : 0;
+      const uv1u = hasUv ? UV[i1 * 2] : 0, uv1v = hasUv ? UV[i1 * 2 + 1] : 0;
+      const uv2u = hasUv ? UV[i2 * 2] : 0, uv2v = hasUv ? UV[i2 * 2 + 1] : 0;
+      let triTx = 1, triTy = 0, triTz = 0, triSign = 1, triHasTan = false;
+      let mipScale = 0;
+      if (hasUv && (albedoTex || normalTex || ormTex)) {
+        const e1x = wx1 - wx0, e1y = wy1 - wy0, e1z = wz1 - wz0;
+        const e2x = wx2 - wx0, e2y = wy2 - wy0, e2z = wz2 - wz0;
+        const du1 = uv1u - uv0u, dv1 = uv1v - uv0v;
+        const du2 = uv2u - uv0u, dv2 = uv2v - uv0v;
+        const det = du1 * dv2 - du2 * dv1;
+        if (albedoTex || ormTex) {
+          const fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x;
+          const wArea = Math.hypot(fx, fy, fz) * 0.5;
+          const uvArea = Math.abs(det) * 0.5;
+          if (wArea > 1e-12 && uvArea > 1e-12) {
+            const worldPerUv = Math.sqrt(wArea / uvArea);
+            mipScale = (mat.mapSize * worldPerRenderPx) / worldPerUv;
+          }
+        }
+        if (normalTex && Math.abs(det) > 1e-12) {
+          const inv = 1 / det;
+          let tx = (e1x * dv2 - e2x * dv1) * inv;
+          let ty = (e1y * dv2 - e2y * dv1) * inv;
+          let tz = (e1z * dv2 - e2z * dv1) * inv;
+          let bx = (e2x * du1 - e1x * du2) * inv;
+          let by = (e2y * du1 - e1y * du2) * inv;
+          let bz = (e2z * du1 - e1z * du2) * inv;
+          const tl = Math.hypot(tx, ty, tz);
+          const bl = Math.hypot(bx, by, bz);
+          if (tl > 1e-12 && bl > 1e-12) {
+            triTx = tx / tl; triTy = ty / tl; triTz = tz / tl;
+            bx /= bl; by /= bl; bz /= bl;
+            const fnx = e1y * e2z - e1z * e2y, fny = e1z * e2x - e1x * e2z, fnz = e1x * e2y - e1y * e2x;
+            const cx0 = fny * triTz - fnz * triTy, cy0 = fnz * triTx - fnx * triTz, cz0 = fnx * triTy - fny * triTx;
+            // B = cross(N, T) * sign points toward -v (OpenGL +Y-up green).
+            triSign = cx0 * bx + cy0 * by + cz0 * bz < 0 ? 1 : -1;
+            triHasTan = true;
+          }
+        }
+      }
+
       for (let y = minY; y <= maxY; y++) {
         let e0 = row0, e1 = row1, e2 = row2;
         const rowIdx = (y - rBandY0) * RW;
@@ -870,25 +1033,56 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
                 ny = -ny;
                 nz = -nz;
               }
-              const ndv = Math.max(0, nx * vx + ny * vy + nz * vz);
+              let ndv = Math.max(0, nx * vx + ny * vy + nz * vz);
+              const uvU = hasUv ? w0 * uv0u + w1 * uv1u + w2 * uv2u : 0;
+              const uvV = hasUv ? w0 * uv0v + w1 * uv1v + w2 * uv2v : 0;
 
-              // Procedural texture via triplanar sampling of a mip chain (0.5 m tiles),
-              // so curved surfaces stay smooth with no projection seams.
-              let pat = 1;
-              if (texMips !== null) {
+              // Authored-UV texture sampling (albedo / normal / ORM maps, or legacy pattern).
+              let facR = 1, facG = 1, facB = 1;
+              let aoP = 1, roughP = mat.rough, metalP = mat.metal;
+              if (albedoTex !== null) {
+                const lvl = zf * mipScale < 1.5 ? 0 : zf * mipScale < 3 ? 1 : zf * mipScale < 6 ? 2 : 3;
+                sampleMapTex(albedoTex, lvl, uvU, uvV, mapSample);
+                facR = mapSample[0]; facG = mapSample[1]; facB = mapSample[2];
+              } else if (legacyMips !== null) {
                 const mipRatio = zf * worldPerRenderPx * 128;
                 const mip = mipRatio < 1.6 ? 0 : mipRatio < 3.2 ? 1 : mipRatio < 6.4 ? 2 : 3;
-                const lut = texMips[mip];
-                const shift = 8 - mip;
-                const mask = (TEX_LUT_SIZE >> mip) - 1;
-                const awx = nx < 0 ? -nx : nx, awy = ny < 0 ? -ny : ny, awz = nz < 0 ? -nz : nz;
-                let wxw = awx * awx, wyw = awy * awy, wzw = awz * awz;
-                const wsum = wxw + wyw + wzw;
-                if (wsum > 1e-6) { wxw /= wsum; wyw /= wsum; wzw /= wsum; } else { wxw = 0; wyw = 1; wzw = 0; }
-                pat = 0;
-                if (wxw > 0.02) pat += wxw * sampleTexLut(lut, shift, mask, wz * 0.5, wy * 0.5);
-                if (wyw > 0.02) pat += wyw * sampleTexLut(lut, shift, mask, wx * 0.5, wz * 0.5);
-                if (wzw > 0.02) pat += wzw * sampleTexLut(lut, shift, mask, wx * 0.5, wy * 0.5);
+                const pat = sampleTexLut(legacyMips[mip], 8 - mip, (TEX_LUT_SIZE >> mip) - 1, uvU, uvV);
+                facR = pat; facG = pat; facB = pat;
+              }
+              if (ormTex !== null) {
+                const lvl = zf * mipScale < 1.5 ? 0 : zf * mipScale < 3 ? 1 : zf * mipScale < 6 ? 2 : 3;
+                sampleMapTex(ormTex, lvl, uvU, uvV, ormSample);
+                aoP = Math.max(0.2, Math.min(1, ormSample[0]));
+                roughP = Math.max(0.04, Math.min(1, ormSample[1]));
+                metalP = Math.max(0, Math.min(1, ormSample[2]));
+              }
+              if (normalTex !== null && triHasTan) {
+                const lvl = zf * mipScale < 1.5 ? 0 : zf * mipScale < 3 ? 1 : zf * mipScale < 6 ? 2 : 3;
+                sampleMapTex(normalTex, lvl, uvU, uvV, normalSample);
+                let ntx = normalSample[0] * mat.normalScale;
+                let nty = normalSample[1] * mat.normalScale;
+                let ntz = normalSample[2];
+                // Tangent perpendicular to the interpolated normal + handed bitangent.
+                const ndt = nx * triTx + ny * triTy + nz * triTz;
+                let tx = triTx - nx * ndt, ty = triTy - ny * ndt, tz = triTz - nz * ndt;
+                const tl = Math.hypot(tx, ty, tz);
+                if (tl > 1e-6) {
+                  tx /= tl; ty /= tl; tz /= tl;
+                  // B = cross(N, T) * sign
+                  const bx = (ny * tz - nz * ty) * triSign;
+                  const by = (nz * tx - nx * tz) * triSign;
+                  const bz = (nx * ty - ny * tx) * triSign;
+                  const px = tx * ntx + bx * nty + nx * ntz;
+                  const py = ty * ntx + by * nty + ny * ntz;
+                  const pz = tz * ntx + bz * nty + nz * ntz;
+                  const pl = Math.hypot(px, py, pz);
+                  if (pl > 1e-9) {
+                    nx = px / pl; ny = py / pl; nz = pz / pl;
+                    if (doubleSided && nx * vx + ny * vy + nz * vz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+                    ndv = Math.max(0, nx * vx + ny * vy + nz * vz);
+                  }
+                }
               }
 
               let outR: number, outG: number, outB: number;
@@ -899,16 +1093,13 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
               } else if (mode === "albedo") {
                 // Albedo with a gentle studio light so the shape reads at a glance.
                 const shade = 0.66 + 0.34 * Math.max(0, nx * kDx + ny * kDy + nz * kDz) + 0.06 * (0.5 + 0.5 * ny);
-                outR = mat.sr * pat * shade;
-                outG = mat.sg * pat * shade;
-                outB = mat.sb * pat * shade;
+                outR = mat.sr * facR * shade;
+                outG = mat.sg * facG * shade;
+                outB = mat.sb * facB * shade;
               } else if (mode === "uv") {
-                // Procedural box-projected UVs (dominant normal axis) with a 1 m checker.
-                const axn = Math.abs(nx), ayn = Math.abs(ny), azn = Math.abs(nz);
-                let u: number, v: number;
-                if (ayn >= axn && ayn >= azn) { u = wx * 0.5; v = wz * 0.5; }
-                else if (axn >= azn) { u = wz * 0.5; v = wy * 0.5; }
-                else { u = wx * 0.5; v = wy * 0.5; }
+                // Authored UV checker (1 UV unit = 1 m, 0.5 m squares).
+                const u = hasUv ? uvU : wx * 0.5;
+                const v = hasUv ? uvV : wy * 0.5;
                 const cu = Math.floor(u * 2), cv = Math.floor(v * 2);
                 const chk = ((cu + cv) & 1) === 0;
                 let cr = chk ? 0.88 : 0.25, cg = chk ? 0.85 : 0.31, cb = chk ? 0.77 : 0.43;
@@ -936,60 +1127,72 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
                 // Hemisphere ambient on textured albedo.
                 const hemi = 0.5 + 0.5 * ny;
                 const g0 = 1 - hemi;
-                const ar = mr * pat, ag = mg * pat, ab = mb * pat;
-                outR = ar * mamb * (skyR * hemi + grR * g0) + er;
-                outG = ag * mamb * (skyG * hemi + grG * g0) + eg;
-                outB = ab * mamb * (skyB * hemi + grB * g0) + eb;
+                const ar = mr * facR, ag = mg * facG, ab = mb * facB;
+                const ambP = ormTex !== null ? (1 - metalP) + metalP * 1.25 : mamb;
+                outR = ar * ambP * aoP * (skyR * hemi + grR * g0) + er;
+                outG = ag * ambP * aoP * (skyG * hemi + grG * g0) + eg;
+                outB = ab * ambP * aoP * (skyB * hemi + grB * g0) + eb;
               }
               if (mode === "beauty" || mode === "clay") {
-                const ar = mr * pat, ag = mg * pat, ab = mb * pat;
+                const ar = mr * facR, ag = mg * facG, ab = mb * facB;
+                const dMetal = ormTex !== null ? metalP : mat.metal;
+                const dRough = ormTex !== null ? roughP : mat.rough;
+                const dDiff = ormTex !== null ? 1 - dMetal : mdiff;
+                const dF0r = ormTex !== null ? 0.04 + (mat.r - 0.04) * dMetal : f0r;
+                const dF0g = ormTex !== null ? 0.04 + (mat.g - 0.04) * dMetal : f0g;
+                const dF0b = ormTex !== null ? 0.04 + (mat.b - 0.04) * dMetal : f0b;
+                const dSpecLut = ormTex !== null && mat.specLuts
+                  ? mat.specLuts[Math.min(15, Math.max(0, Math.round(dRough * 15)))]
+                  : specLut;
+                const dEnvK = ormTex !== null ? (0.42 + 0.58 * dMetal) * (0.55 + 0.45 * (1 - dRough)) : envK;
+                const dSheenK = ormTex !== null ? 0.16 + 0.34 * (1 - dRough) : sheenK;
 
                 // Key light (warm) + specular.
                 const ndlKey = nx * kDx + ny * kDy + nz * kDz;
                 if (ndlKey > 0) {
-                  outR += ar * mdiff * keyR * ndlKey;
-                  outG += ag * mdiff * keyG * ndlKey;
-                  outB += ab * mdiff * keyB * ndlKey;
+                  outR += ar * dDiff * keyR * ndlKey;
+                  outG += ag * dDiff * keyG * ndlKey;
+                  outB += ab * dDiff * keyB * ndlKey;
                   let hx = kDx + vx, hy = kDy + vy, hz = kDz + vz;
                   const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
                   hx *= hl; hy *= hl; hz *= hl;
                   const ndh = nx * hx + ny * hy + nz * hz;
-                  const sp = sampleSpecLut(specLut, ndh);
-                  outR += f0r * keyR * sp;
-                  outG += f0g * keyG * sp;
-                  outB += f0b * keyB * sp;
+                  const sp = sampleSpecLut(dSpecLut, ndh);
+                  outR += dF0r * keyR * sp;
+                  outG += dF0g * keyG * sp;
+                  outB += dF0b * keyB * sp;
                 }
 
                 // Fill light (cool, low).
                 const ndlFill = nx * fDx + ny * fDy + nz * fDz;
                 if (ndlFill > 0) {
-                  outR += ar * mdiff * fillR * ndlFill;
-                  outG += ag * mdiff * fillG * ndlFill;
-                  outB += ab * mdiff * fillB * ndlFill;
+                  outR += ar * dDiff * fillR * ndlFill;
+                  outG += ag * dDiff * fillG * ndlFill;
+                  outB += ab * dDiff * fillB * ndlFill;
                   let hx = fDx + vx, hy = fDy + vy, hz = fDz + vz;
                   const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
                   hx *= hl; hy *= hl; hz *= hl;
                   const ndh = nx * hx + ny * hy + nz * hz;
-                  const sp = sampleSpecLut(specLut, ndh);
-                  outR += f0r * fillR * sp;
-                  outG += f0g * fillG * sp;
-                  outB += f0b * fillB * sp;
+                  const sp = sampleSpecLut(dSpecLut, ndh);
+                  outR += dF0r * fillR * sp;
+                  outG += dF0g * fillG * sp;
+                  outB += dF0b * fillB * sp;
                 }
 
                 // Rim light (cool from behind) + specular.
                 const ndlRim = nx * rDx + ny * rDy + nz * rDz;
                 if (ndlRim > 0) {
-                  outR += ar * mdiff * rimR * ndlRim;
-                  outG += ag * mdiff * rimG * ndlRim;
-                  outB += ab * mdiff * rimB * ndlRim;
+                  outR += ar * dDiff * rimR * ndlRim;
+                  outG += ag * dDiff * rimG * ndlRim;
+                  outB += ab * dDiff * rimB * ndlRim;
                   let hx = rDx + vx, hy = rDy + vy, hz = rDz + vz;
                   const hl = 1 / Math.sqrt(hx * hx + hy * hy + hz * hz);
                   hx *= hl; hy *= hl; hz *= hl;
                   const ndh = nx * hx + ny * hy + nz * hz;
-                  const sp = sampleSpecLut(specLut, ndh);
-                  outR += f0r * rimR * sp;
-                  outG += f0g * rimG * sp;
-                  outB += f0b * rimB * sp;
+                  const sp = sampleSpecLut(dSpecLut, ndh);
+                  outR += dF0r * rimR * sp;
+                  outG += dF0g * rimG * sp;
+                  outB += dF0b * rimB * sp;
                 }
 
                 // Environment reflection: fake studio dome (sky above, warm floor below)
@@ -1004,11 +1207,11 @@ export function renderViewPrepared(prepared: PreparedScene, opts: ViewOptions): 
                 const om = 1 - ndv;
                 const om2 = om * om;
                 const om5 = om2 * om2 * om;
-                outR += envR * (f0r + (1 - f0r) * om5) * envK;
-                outG += envG * (f0g + (1 - f0g) * om5) * envK;
-                outB += envB * (f0b + (1 - f0b) * om5) * envK;
+                outR += envR * (dF0r + (1 - dF0r) * om5) * dEnvK * aoP;
+                outG += envG * (dF0g + (1 - dF0g) * om5) * dEnvK * aoP;
+                outB += envB * (dF0b + (1 - dF0b) * om5) * dEnvK * aoP;
                 // Soft grazing sheen.
-                const fres = om5 * sheenK;
+                const fres = om5 * dSheenK;
                 outR += skyR * fres;
                 outG += skyG * fres;
                 outB += skyB * fres;
@@ -1453,7 +1656,7 @@ export function renderTurnaroundSheet(asset: CompiledAsset, opts: SheetOptions =
     color: [240, 245, 250],
     tracking: 0.015,
   });
-  const subtitle = `TIDEFORGE 0.1.3  ·  GLTF 2.0 BINARY  ·  +Y UP  ·  ${asset.units.toUpperCase()}`;
+  const subtitle = `TIDEFORGE 0.2.0  ·  GLTF 2.0 BINARY  ·  +Y UP  ·  ${asset.units.toUpperCase()}`;
   const subtitleScale = textWidth(subtitle, 1.5, 0.08) <= availTitle ? 1.5 : 1.3;
   drawText(sheet, W, H, subtitle, titleX, 49, {
     scale: subtitleScale,
@@ -1603,7 +1806,7 @@ export function renderDiagnosticSheet(asset: CompiledAsset, opts: DiagnosticShee
     color: [240, 245, 250],
     tracking: 0.015,
   });
-  drawText(sheet, W, H, "TIDEFORGE 0.1.3  ·  DIAGNOSTIC VIEWS", titleX, 46, {
+  drawText(sheet, W, H, "TIDEFORGE 0.2.0  ·  DIAGNOSTIC VIEWS", titleX, 46, {
     scale: 1.5,
     color: [133, 152, 172],
     tracking: 0.08,

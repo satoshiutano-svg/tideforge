@@ -41,7 +41,7 @@ Tideforge is built for **realistic, textured PBR assets**, not flat-colored toys
 2. **Use honest PBR values.** Real metals `metallic 0.85–0.95`; wood, stone, brick, concrete, fabric, leather, rubber, plastic, ceramic, glass `0–0.05`; painted metal `0.0–0.2`. Roughness: polished `0.05–0.3`, brushed/paint `0.3–0.5`, wood `0.65–0.85`, masonry `0.8–0.92`, fabric/leather/rubber `0.7–0.95`.
 3. **Model real forms, not a blockout.** Bevel boxes larger than 20 cm (`0.01–0.03`), split big slabs into panels with seams, add thickness, rims, lips, trim, fasteners, straps, vents and wear. Use muted reference-sampled colors and 4–8 palette keys.
 4. **Use references, then do a realism pass.** Fetch/view 4 real reference photos as one numbered 2K `refs.png` sheet (`tideforge refs`; rerun with `--again` for a fresh batch if weak) or use your own tools, study materials and detail close-ups, compare against `views.png`, fix the biggest mismatch, then spend one dedicated pass on textures, secondary forms and hardware.
-5. **Be honest about the preview.** `views.png` is a CPU studio check render. The GLB carries PBR metallic-roughness materials with base-color texture maps and valid UVs; final photorealism depends on geometry/detail in the recipe and on HDRI/PBR lighting in Blender, Godot, three.js, etc.
+5. **Be honest about the preview.** `views.png` is a CPU studio check render. The GLB carries PBR metallic-roughness materials with authored UVs, optional albedo/normal/ORM maps and tangents; final photorealism depends on geometry/detail in the recipe and on HDRI/PBR lighting in Blender, Godot, three.js, etc.
 
 ## Assets
 
@@ -67,6 +67,8 @@ Tideforge is built for **realistic, textured PBR assets**, not flat-colored toys
 
 Helpers: `mergeGeometries`, `transformGeometry`, `flatFaces`, `flatGeometry`, `smoothNormals`, `triangulatePolygon`.
 
+All built-in primitives author UVs (1 UV unit = 1 metre) and preserve them through `mergeGeometries`/`transformGeometry`. Custom geometry can use `ensureGeometryUv(g)`, `uvBox`, `uvPlanar`, `uvCylindrical`, `uvSpherical`, `uvTransform(g, { scale?, offset?, rotation? })`; `computeTangents(g)` returns Float32 `VEC4` tangents (unit xyz + handedness w, glTF convention, bitangent = `cross(N, T) * w`) for normal-mapped exports.
+
 ## Nodes and transforms
 
 - `group(name, children, transform?)`
@@ -76,11 +78,16 @@ Helpers: `mergeGeometries`, `transformGeometry`, `flatFaces`, `flatGeometry`, `s
 
 ## Materials
 
-`{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture? }`
+`{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps?, mapSize? }`
 
-- `texture`: `"wood" | "metal" | "fabric" | "stone" | "brick" | "concrete" | "rust" | "leather" | "paint" | "checker"` — tileable 128×128 procedural greyscale PNGs embedded in glTF/GLB with auto-generated `TEXCOORD_0` UVs (box-projected, 0.5 tiles/m, i.e. one tile per 2 m) and drawn in previews as a multiplier on the material color. `checker` is for diagnostics.
+- Texture kinds: `"wood" | "metal" | "fabric" | "stone" | "brick" | "concrete" | "rust" | "leather" | "paint" | "checker"` (`checker` is for diagnostics).
+- `texture`: legacy 128×128 embedded greyscale albedo PNG multiplied by the material color, sampled on authored UVs (1 UV unit = 1 m; `TEXCOORD_0` is exported for every mesh).
+- `maps: { albedo?: kind, normal?: kind, orm?: kind, normalScale?: number }`: opt into generated PBR maps, size from `mapSize` `256 | 512 | 1024 | 2048` (default 256); `normalScale` must be `≥ 0` (default 1). If both `texture` and `maps.albedo` are set, `maps.albedo` wins.
+  - `albedo` → `baseColorTexture`: deterministic grayscale pattern multiplied by the material color.
+  - `normal` → `normalTexture` (tangent space, OpenGL/glTF +Y-up green, `normalScale`); meshes for normal-mapped materials export `TANGENT` (`VEC4`) alongside `TEXCOORD_0`.
+  - `orm` → one packed texture used as both `occlusionTexture` and `metallicRoughnessTexture` (R ambient occlusion, G roughness, B metallic); `metallicFactor`/`roughnessFactor` are set to 1 when ORM is present. ORM is not applied to the legacy `texture`-only path.
+  - PNGs are embedded in GLB/glTF and written as sidecar PNGs for `obj` export (`vt` coords, `f v/vt/vn`, MTL `map_Kd`/`norm`/`map_Pr`). Textures are deduplicated per kind + channel + size, so reusing kinds keeps files small.
 - Palette entries are referenced by key from `part(...)`; unused palette keys are reported by `inspect` (`TF042`).
-- Textured materials add a PNG per unique texture kind to the GLB (roughly 10–30 KB each). Reusing kinds keeps assets small.
 - Alpha (`alpha < 1`, exported as `BLEND`) is for glass/water/fx only; pair with `doubleSided: true` for glass. Emissive materials use `emissive` + `emissiveStrength` (0.5–1.5).
 
 ## Views and cameras
@@ -93,13 +100,13 @@ Helpers: `mergeGeometries`, `transformGeometry`, `flatFaces`, `flatGeometry`, `s
 
 ## Budgets
 
-Code default: 40,000 tris / 2,000,000 GLB bytes / 400 parts. Set an explicit `budget` in every recipe and add `maxDimension` to cap size. Typical realistic assets use **15–30k tris / 0.6–1.2 MB / 80–150 parts**; simple props can stay lower (5–10k tris). A realistic nearby asset should not exceed the 40k/2 MB defaults without a deliberate reason.
+Code default: 40,000 tris / 2,000,000 GLB bytes / 400 parts. Set an explicit `budget` in every recipe and add `maxDimension` to cap size. Optional `textureCount` and `textureBytes` caps enable the `texture-budget` check (gremlin `TF048`) when set. Typical realistic assets use **15–30k tris / 0.6–1.2 MB / 80–150 parts**; simple props can stay lower (5–10k tris). A realistic nearby asset should not exceed the 40k/2 MB defaults without a deliberate reason.
 
 ## Honest limits
 
-- Textures are procedural greyscale patterns generated by Tideforge; recipes cannot load external image files. There are no normal/roughness/occlusion texture maps yet — detail comes from texture patterns, geometry, bevels and PBR material values.
+- Textures and PBR maps are procedurally generated by Tideforge and deterministic across runtimes; recipes cannot load external image files yet. There is no unwrap, texture atlas or bake pipeline — UVs come from the primitives, UV helpers or custom geometry. Previews sample the same authored UVs and generated maps as the GLB.
 - The preview renderer uses a fixed studio rig (three lights, hemisphere ambient, fake environment reflection, SSAO, soft ground shadow); it does not use the recipe texture as an HDRI or render global illumination.
-- Final photorealism depends on recipe quality and the engine's lighting; the GLB is standard glTF 2.0 metallic-roughness PBR and works in Blender, Godot, three.js and other PBR viewers.
+- Final photorealism depends on recipe quality and the engine's lighting; the GLB is standard glTF 2.0 metallic-roughness PBR with UVs/tangents and works in Blender, Godot, three.js and other PBR viewers.
 
 ## Full reference
 

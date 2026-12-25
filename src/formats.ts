@@ -11,10 +11,10 @@ import {
   type CompiledNode,
   type CompiledPart,
   type Mat4,
+  type MapSize,
   type ResolvedMaterial,
   type TextureKind,
   applyNormalMatrix,
-  boxUv,
   composeMatrix,
   linearToSrgb,
   mat4Identity,
@@ -26,8 +26,10 @@ import {
   transformPoint,
 } from "./core.ts";
 import { TEXTURE_PNG_BASE64 } from "./texture-data.ts";
+import { computeTangents, ensureGeometryUv } from "./geometry.ts";
+import { getMapPng, type MapChannel } from "./maps.ts";
 
-export const GENERATOR = "tideforge 0.1.3";
+export const GENERATOR = "tideforge 0.2.0";
 
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
@@ -54,6 +56,12 @@ export interface GltfAccessor {
   max?: number[];
 }
 
+export interface GltfTextureRef {
+  index: number;
+  scale?: number;
+  strength?: number;
+}
+
 export interface GltfMaterial {
   name: string;
   pbrMetallicRoughness: {
@@ -61,11 +69,64 @@ export interface GltfMaterial {
     metallicFactor: number;
     roughnessFactor: number;
     baseColorTexture?: { index: number };
+    metallicRoughnessTexture?: { index: number };
   };
+  normalTexture?: GltfTextureRef;
+  occlusionTexture?: GltfTextureRef;
   emissiveFactor?: [number, number, number];
   extensions?: Record<string, unknown>;
-  alphaMode?: "BLEND";
+  alphaMode?: "OPAQUE" | "MASK" | "BLEND";
+  alphaCutoff?: number;
   doubleSided?: boolean;
+}
+
+export interface TextureImageInfo {
+  name: string;
+  role: string;
+  kind: TextureKind;
+  size: number;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+export interface TextureSummary {
+  count: number;
+  bytes: number;
+  images: TextureImageInfo[];
+}
+
+/** Embedded texture inventory for manifest, inspect and budget checks. */
+export function textureSummary(asset: CompiledAsset): TextureSummary {
+  const seen = new Map<string, TextureImageInfo>();
+  const add = (kind: TextureKind, channel: MapChannel | "legacy", size: number): void => {
+    const legacy = channel === "legacy";
+    const key = legacy ? `legacy:${kind}` : `${kind}:${channel}:${size}`;
+    if (seen.has(key)) return;
+    const bytes = legacy ? texturePng(kind).byteLength : getMapPng(kind, channel, size).byteLength;
+    const dim = legacy ? 128 : size;
+    seen.set(key, {
+      name: legacy ? `procedural_${kind}` : `procedural_${kind}_${channel}_${size}`,
+      role: legacy ? "legacy" : channel,
+      kind,
+      size: dim,
+      width: dim,
+      height: dim,
+      bytes,
+    });
+  };
+  for (const m of asset.materials) {
+    const hasMaps = m.maps.albedo !== null || m.maps.normal !== null || m.maps.orm !== null;
+    if (m.maps.albedo) add(m.maps.albedo, "albedo", m.mapSize);
+    if (m.maps.normal) add(m.maps.normal, "normal", m.mapSize);
+    if (m.maps.orm) add(m.maps.orm, "orm", m.mapSize);
+    if (!m.maps.albedo && m.texture) add(m.texture, "legacy", 128);
+    void hasMaps;
+  }
+  const images = [...seen.values()];
+  let bytes = 0;
+  for (const img of images) bytes += img.bytes;
+  return { count: images.length, bytes, images };
 }
 
 export interface GltfPrimitive {
@@ -156,7 +217,9 @@ function cleanZero(v: number): number {
   return v === 0 ? 0 : v;
 }
 
-function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, textureIndex?: (kind: TextureKind) => number): GltfMaterial {
+type EnsureTexture = (kind: TextureKind, channel: MapChannel | "legacy", size: MapSize) => number;
+
+function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, ensureTexture?: EnsureTexture): GltfMaterial {
   const pbr: GltfMaterial["pbrMetallicRoughness"] = {
     baseColorFactor: [
       cleanZero(m.linear[0]),
@@ -167,8 +230,28 @@ function materialToGltf(m: ResolvedMaterial, extensionsUsed: Set<string>, textur
     metallicFactor: cleanZero(m.metallic),
     roughnessFactor: cleanZero(m.roughness),
   };
-  if (m.texture && textureIndex) pbr.baseColorTexture = { index: textureIndex(m.texture) };
+  if (ensureTexture) {
+    if (m.maps.albedo) {
+      pbr.baseColorTexture = { index: ensureTexture(m.maps.albedo, "albedo", m.mapSize) };
+    } else if (m.texture) {
+      pbr.baseColorTexture = { index: ensureTexture(m.texture, "legacy", m.mapSize) };
+    }
+    if (m.maps.orm) {
+      const orm = ensureTexture(m.maps.orm, "orm", m.mapSize);
+      pbr.metallicRoughnessTexture = { index: orm };
+      // ORM drives roughness/metallic directly; keep factors neutral.
+      pbr.metallicFactor = 1;
+      pbr.roughnessFactor = 1;
+    }
+  }
   const out: GltfMaterial = { name: m.name, pbrMetallicRoughness: pbr };
+  if (ensureTexture && m.maps.normal) {
+    const idx = ensureTexture(m.maps.normal, "normal", m.mapSize);
+    out.normalTexture = m.maps.normalScale !== 1 ? { index: idx, scale: cleanZero(m.maps.normalScale) } : { index: idx };
+  }
+  if (ensureTexture && m.maps.orm) {
+    out.occlusionTexture = { index: pbr.metallicRoughnessTexture!.index };
+  }
   if (m.emissiveLinear) {
     const e = m.emissiveLinear;
     out.emissiveFactor = [cleanZero(e[0]), cleanZero(e[1]), cleanZero(e[2])];
@@ -204,7 +287,7 @@ function addPartMesh(
   part: CompiledPart,
   w: BinWriter,
   doc: Pick<GltfDocument, "accessors" | "bufferViews" | "meshes">,
-  textured: boolean,
+  withTangents: boolean,
 ): void {
   const { geometry } = part;
   const vCount = geometry.positions.length / 3;
@@ -247,24 +330,28 @@ function addPartMesh(
     type: "VEC3",
   });
 
-  // TEXCOORD_0: box-projected UV atlas for textured materials (0.5 tiles per meter).
-  let uvAcc: number | undefined;
-  if (textured) {
-    const uv = new Float32Array(vCount * 2);
-    for (let i = 0; i < vCount; i++) {
-      const [u, v] = boxUv(
-        geometry.positions[i * 3], geometry.positions[i * 3 + 1], geometry.positions[i * 3 + 2],
-        geometry.normals[i * 3], geometry.normals[i * 3 + 1], geometry.normals[i * 3 + 2],
-        0.5,
-      );
-      uv[i * 2] = u;
-      uv[i * 2 + 1] = 1 - v;
-    }
-    const uvSpan = w.push(new Uint8Array(uv.buffer, uv.byteOffset, uv.byteLength));
-    const uvView = doc.bufferViews.length;
-    doc.bufferViews.push({ buffer: 0, ...uvSpan, target: TARGET_ARRAY_BUFFER });
-    uvAcc = doc.accessors.length;
-    doc.accessors.push({ bufferView: uvView, componentType: COMPONENT_FLOAT, count: vCount, type: "VEC2" });
+  // TEXCOORD_0: authored UVs when present, otherwise box-projected (1 UV = 1 m).
+  const uv = geometry.uv && geometry.uv.length === vCount * 2 ? geometry.uv : ensureGeometryUv(geometry);
+  const uvOut = new Float32Array(uv);
+  const uvSpan = w.push(new Uint8Array(uvOut.buffer, uvOut.byteOffset, uvOut.byteLength));
+  const uvView = doc.bufferViews.length;
+  doc.bufferViews.push({ buffer: 0, ...uvSpan, target: TARGET_ARRAY_BUFFER });
+  const uvAcc = doc.accessors.length;
+  doc.accessors.push({ bufferView: uvView, componentType: COMPONENT_FLOAT, count: vCount, type: "VEC2" });
+
+  // TANGENT (VEC4) is emitted whenever the material uses a normal map.
+  let tanAcc: number | undefined;
+  if (withTangents) {
+    const tan =
+      geometry.tangents && geometry.tangents.length === vCount * 4
+        ? geometry.tangents
+        : computeTangents({ ...geometry, uv });
+    const tanOut = new Float32Array(tan);
+    const tanSpan = w.push(new Uint8Array(tanOut.buffer, tanOut.byteOffset, tanOut.byteLength));
+    const tanView = doc.bufferViews.length;
+    doc.bufferViews.push({ buffer: 0, ...tanSpan, target: TARGET_ARRAY_BUFFER });
+    tanAcc = doc.accessors.length;
+    doc.accessors.push({ bufferView: tanView, componentType: COMPONENT_FLOAT, count: vCount, type: "VEC4" });
   }
 
   // Indices: uint16 when the vertex count fits, otherwise uint32.
@@ -291,8 +378,8 @@ function addPartMesh(
     type: "SCALAR",
   });
 
-  const attributes: Record<string, number> = { POSITION: posAcc, NORMAL: nrmAcc };
-  if (uvAcc !== undefined) attributes.TEXCOORD_0 = uvAcc;
+  const attributes: Record<string, number> = { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc };
+  if (tanAcc !== undefined) attributes.TANGENT = tanAcc;
   doc.meshes.push({
     name: part.name,
     primitives: [
@@ -322,11 +409,14 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
   const w = new BinWriter();
   const extensionsUsed = new Set<string>();
   let doc!: GltfDocument;
-  const textureIndexMap = new Map<TextureKind, number>();
-  const ensureTexture = (kind: TextureKind): number => {
-    const existing = textureIndexMap.get(kind);
+  const textureIndexMap = new Map<string, number>();
+  const ensureTexture: EnsureTexture = (kind, channel, size) => {
+    const legacy = channel === "legacy";
+    const key = legacy ? `legacy:${kind}` : `${kind}:${channel}:${size}`;
+    const existing = textureIndexMap.get(key);
     if (existing !== undefined) return existing;
-    const png = texturePng(kind);
+    const png = legacy ? texturePng(kind) : getMapPng(kind, channel, size);
+    const name = legacy ? `procedural_${kind}` : `procedural_${kind}_${channel}_${size}`;
     const span = w.push(png);
     const viewIdx = doc.bufferViews.length;
     doc.bufferViews.push({ buffer: 0, ...span });
@@ -334,10 +424,10 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
     if (!doc.textures) doc.textures = [];
     if (!doc.samplers) doc.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }];
     const imageIdx = doc.images.length;
-    doc.images.push({ bufferView: viewIdx, mimeType: "image/png", name: `procedural_${kind}` });
+    doc.images.push({ bufferView: viewIdx, mimeType: "image/png", name });
     const texIdx = doc.textures.length;
-    doc.textures.push({ sampler: 0, source: imageIdx, name: `procedural_${kind}` });
-    textureIndexMap.set(kind, texIdx);
+    doc.textures.push({ sampler: 0, source: imageIdx, name });
+    textureIndexMap.set(key, texIdx);
     return texIdx;
   };
 
@@ -352,15 +442,12 @@ export function buildGltfDocument(asset: CompiledAsset): { doc: GltfDocument; bi
     bufferViews: [],
     buffers: [{ byteLength: 0 }],
   };
-  const hasTexture = (kind: TextureKind | null): kind is TextureKind => kind !== null;
-  doc.materials = asset.materials.map((m) =>
-    materialToGltf(m, extensionsUsed, hasTexture(m.texture) ? ensureTexture : undefined),
-  );
+  doc.materials = asset.materials.map((m) => materialToGltf(m, extensionsUsed, ensureTexture));
 
   // Meshes are emitted in part order, so mesh index == part index.
   for (const part of asset.parts) {
     const mat = asset.materials[part.material];
-    addPartMesh(part, w, doc, mat?.texture != null);
+    addPartMesh(part, w, doc, mat?.maps.normal != null);
   }
 
   const emitNode = (node: CompiledNode): number => {
@@ -485,6 +572,7 @@ export interface BakedPart {
   material: number;
   positions: Float32Array;
   normals: Float32Array;
+  uvs: Float32Array;
   indices: Uint32Array;
 }
 
@@ -504,7 +592,8 @@ export function bakeParts(asset: CompiledAsset): BakedPart[] {
       normals[i * 3 + 1] = wn[1];
       normals[i * 3 + 2] = wn[2];
     }
-    return { name: p.name, material: p.material, positions, normals, indices: src.indices };
+    const uvs = new Float32Array(src.uv && src.uv.length === count * 2 ? src.uv : ensureGeometryUv(src));
+    return { name: p.name, material: p.material, positions, normals, uvs, indices: src.indices };
   });
 }
 
@@ -555,9 +644,39 @@ export function exportMtl(asset: CompiledAsset): string {
     lines.push(`Pm ${fmtNum(m.metallic, 4)}`);
     lines.push(`d ${fmtNum(m.alpha, 4)}`);
     if (em) lines.push(`Ke ${fmtNum(em[0], 4)} ${fmtNum(em[1], 4)} ${fmtNum(em[2], 4)}`);
+    if (m.maps.albedo) lines.push(`map_Kd ${mtlTextureName(asset.name, m.name, "albedo")}`);
+    else if (m.texture) lines.push(`map_Kd ${mtlTextureName(asset.name, m.name, "albedo")}`);
+    if (m.maps.normal) lines.push(`norm ${mtlTextureName(asset.name, m.name, "normal")}`);
+    if (m.maps.orm) lines.push(`map_Pr ${mtlTextureName(asset.name, m.name, "orm")}`);
     lines.push("illum 2");
   }
   return lines.join("\n") + "\n";
+}
+
+function mtlTextureName(assetName: string, materialName: string, channel: MapChannel): string {
+  return `${assetName}_${mtlName(materialName)}_${channel}.png`;
+}
+
+/** Texture files referenced by exportMtl, for the OBJ sidecar writer. */
+export function objSidecarTextures(asset: CompiledAsset): Array<{ file: string; bytes: Uint8Array }> {
+  const out: Array<{ file: string; bytes: Uint8Array }> = [];
+  const seen = new Set<string>();
+  for (const m of asset.materials) {
+    const add = (kind: TextureKind, channel: MapChannel, legacy: boolean): void => {
+      const file = mtlTextureName(asset.name, m.name, channel);
+      if (seen.has(file)) return;
+      seen.add(file);
+      out.push({
+        file,
+        bytes: legacy ? texturePng(kind) : getMapPng(kind, channel, m.mapSize),
+      });
+    };
+    if (m.maps.albedo) add(m.maps.albedo, "albedo", false);
+    else if (m.texture) add(m.texture, "albedo", true);
+    if (m.maps.normal) add(m.maps.normal, "normal", false);
+    if (m.maps.orm) add(m.maps.orm, "orm", false);
+  }
+  return out;
 }
 
 export function exportObj(asset: CompiledAsset, mtlFileName: string): string {
@@ -578,10 +697,13 @@ export function exportObj(asset: CompiledAsset, mtlFileName: string): string {
     for (let i = 0; i < vCount; i++) {
       lines.push(`vn ${fmtNum(part.normals[i * 3])} ${fmtNum(part.normals[i * 3 + 1])} ${fmtNum(part.normals[i * 3 + 2])}`);
     }
+    for (let i = 0; i < vCount; i++) {
+      lines.push(`vt ${fmtNum(part.uvs[i * 2])} ${fmtNum(part.uvs[i * 2 + 1])}`);
+    }
     lines.push(`usemtl ${mtlName(m.name)}`);
     for (let t = 0; t < part.indices.length; t += 3) {
       const a = base + part.indices[t], b = base + part.indices[t + 1], c = base + part.indices[t + 2];
-      lines.push(`f ${a}//${a} ${b}//${b} ${c}//${c}`);
+      lines.push(`f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}`);
     }
     base += vCount;
   }
@@ -724,9 +846,13 @@ export function writeFormatFiles(asset: CompiledAsset, baseName: string, outDir:
     const mtlName = `${baseName}.mtl`;
     const obj = exportObj(asset, mtlName);
     const mtl = exportMtl(asset);
-    const a = write(`${baseName}.obj`, obj);
-    const b = write(mtlName, mtl);
-    return { format, primary: `${baseName}.obj`, files: [`${baseName}.obj`, mtlName], bytes: a + b };
+    const files = [`${baseName}.obj`, mtlName];
+    let bytes = write(`${baseName}.obj`, obj) + write(mtlName, mtl);
+    for (const tex of objSidecarTextures(asset)) {
+      bytes += write(tex.file, tex.bytes);
+      files.push(tex.file);
+    }
+    return { format, primary: `${baseName}.obj`, files, bytes };
   }
   if (format === "stl") {
     const stl = exportStl(asset);
@@ -752,6 +878,10 @@ export interface RawMaterial {
   emissive?: string;
   emissiveStrength?: number;
   hasTexture?: boolean;
+  hasAlbedoMap?: boolean;
+  hasNormalMap?: boolean;
+  hasOrmMap?: boolean;
+  mapSize?: number;
 }
 
 export interface RawPrimitive {
@@ -759,6 +889,7 @@ export interface RawPrimitive {
   positions: Float32Array;
   normals?: Float32Array;
   uvs?: Float32Array;
+  tangents?: Float32Array;
   indices: Uint32Array;
   material?: number;
 }
@@ -836,7 +967,10 @@ export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gl
       const strength = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength;
       if (typeof strength === "number") out.emissiveStrength = strength;
     }
-    if (pbr.baseColorTexture || m.normalTexture || m.emissiveTexture || m.occlusionTexture || m.metallicRoughnessTexture) out.hasTexture = true;
+    if (pbr.baseColorTexture) { out.hasTexture = true; out.hasAlbedoMap = true; }
+    if (m.normalTexture) { out.hasTexture = true; out.hasNormalMap = true; }
+    if (m.occlusionTexture || pbr.metallicRoughnessTexture) { out.hasTexture = true; out.hasOrmMap = true; }
+    if (m.emissiveTexture) out.hasTexture = true;
     return out;
   });
 
@@ -898,6 +1032,11 @@ export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gl
           const uvVals = readAccessor(doc, bin, prim.attributes.TEXCOORD_0);
           if (uvVals && uvVals.length / 2 === vCount) uvs = new Float32Array(uvVals);
         }
+        let tangents: Float32Array | undefined;
+        if (prim.attributes?.TANGENT !== undefined) {
+          const tanVals = readAccessor(doc, bin, prim.attributes.TANGENT);
+          if (tanVals && tanVals.length / 4 === vCount) tangents = new Float32Array(tanVals);
+        }
         let indices: Uint32Array;
         if (prim.indices !== undefined) {
           const idxVals = readAccessor(doc, bin, prim.indices, false);
@@ -913,6 +1052,7 @@ export function parseGltfDocument(doc: any, bin: Uint8Array, format: "glb" | "gl
         const primOut: RawPrimitive = { name, positions, indices };
         if (normals) primOut.normals = normals;
         if (uvs) primOut.uvs = uvs;
+        if (tangents) primOut.tangents = tangents;
         if (prim.material !== undefined) primOut.material = prim.material;
         primitives.push(primOut);
       });
@@ -944,7 +1084,9 @@ export function parseMtl(text: string): RawMaterial[] {
     else if (p[0] === "Ke" && p.length >= 4) cur.emissive = rgbToHex([Number(p[1]), Number(p[2]), Number(p[3])]);
     else if (p[0] === "Ns" && p.length >= 2 && cur.roughness === undefined) {
       cur.roughness = Math.max(0.04, Math.min(1, Math.pow(2 / (Math.max(0, Number(p[1])) + 2), 0.25)));
-    } else if (p[0] === "map_Kd") cur.hasTexture = true;
+    } else if (p[0] === "map_Kd") { cur.hasTexture = true; cur.hasAlbedoMap = true; }
+    else if (p[0] === "norm" || p[0] === "map_Bump" || p[0] === "bump") { cur.hasTexture = true; cur.hasNormalMap = true; }
+    else if (p[0] === "map_Pr" || p[0] === "map_Pm" || p[0] === "map_ao") { cur.hasTexture = true; cur.hasOrmMap = true; }
   }
   return out;
 }
@@ -959,9 +1101,11 @@ export function parseObj(text: string, baseDir?: string): RawScene {
   const issues: RawScene["issues"] = [];
   const verts: number[] = [];
   const norms: number[] = [];
-  const groups: Array<{ name: string; faces: Array<{ refs: Array<{ vi: number; ni: number }>; material?: string }> }> = [];
+  const texCoords: number[] = [];
+  interface ObjRef { vi: number; ni: number; ti: number }
+  const groups: Array<{ name: string; faces: Array<{ refs: ObjRef[]; material?: string }> }> = [];
   const mtlMap = new Map<string, RawMaterial>();
-  let currentGroup: { name: string; faces: Array<{ refs: Array<{ vi: number; ni: number }>; material?: string }> } | null = null;
+  let currentGroup: { name: string; faces: Array<{ refs: ObjRef[]; material?: string }> } | null = null;
   let pendingName: string | undefined;
   let currentMaterial: string | undefined;
   let mtlLoaded = false;
@@ -983,6 +1127,8 @@ export function parseObj(text: string, baseDir?: string): RawScene {
       verts.push(Number(parts[1]), Number(parts[2]), Number(parts[3]));
     } else if (tag === "vn" && parts.length >= 4) {
       norms.push(Number(parts[1]), Number(parts[2]), Number(parts[3]));
+    } else if (tag === "vt" && parts.length >= 3) {
+      texCoords.push(Number(parts[1]), Number(parts[2]));
     } else if (tag === "o" || tag === "g") {
       pendingName = parts.slice(1).join(" ") || undefined;
       currentGroup = null;
@@ -996,14 +1142,20 @@ export function parseObj(text: string, baseDir?: string): RawScene {
         for (const m of parseMtl(fs.readFileSync(mp, "utf8"))) mtlMap.set(m.name, m);
       }
     } else if (tag === "f" && parts.length >= 4) {
-      const refs: Array<{ vi: number; ni: number }> = [];
+      const refs: ObjRef[] = [];
       let bad = false;
       for (const tok of parts.slice(1)) {
         const bits = tok.split("/");
         const vi = objIndex(bits[0], verts.length / 3);
+        const ti = bits.length >= 2 && bits[1] ? objIndex(bits[1], texCoords.length / 2) : -1;
         const ni = bits.length >= 3 && bits[2] ? objIndex(bits[2], norms.length / 3) : -1;
         if (!Number.isInteger(vi) || vi < 0 || vi >= verts.length / 3) {
           issues.push({ code: "TF012", detail: `face references invalid vertex index "${bits[0]}"` });
+          bad = true;
+          break;
+        }
+        if (ti !== -1 && (!Number.isInteger(ti) || ti < 0 || ti >= texCoords.length / 2)) {
+          issues.push({ code: "TF012", detail: `face references invalid uv index "${bits[1]}"` });
           bad = true;
           break;
         }
@@ -1012,7 +1164,7 @@ export function parseObj(text: string, baseDir?: string): RawScene {
           bad = true;
           break;
         }
-        refs.push({ vi, ni });
+        refs.push({ vi, ni, ti });
       }
       if (bad) continue;
       const g = group();
@@ -1033,13 +1185,18 @@ export function parseObj(text: string, baseDir?: string): RawScene {
 
   const primitives: RawPrimitive[] = [];
   for (const g of groups) {
-    const remap = new Map<number, number>();
+    const remap = new Map<string, number>();
     const posOut: number[] = [];
     const nrmOut: number[] = [];
+    const uvOut: number[] = [];
     const idxOut: number[] = [];
     let hasAllNormals = true;
+    let hasAllUvs = true;
     for (const face of g.faces) {
-      for (const r of face.refs) if (r.ni < 0) hasAllNormals = false;
+      for (const r of face.refs) {
+        if (r.ni < 0) hasAllNormals = false;
+        if (r.ti < 0) hasAllUvs = false;
+      }
     }
     // Group faces by material to keep one material per primitive.
     const byMat = new Map<number | undefined, typeof g.faces>();
@@ -1054,16 +1211,20 @@ export function parseObj(text: string, baseDir?: string): RawScene {
       remap.clear();
       posOut.length = 0;
       nrmOut.length = 0;
+      uvOut.length = 0;
       idxOut.length = 0;
       for (const face of faces) {
         for (const r of face.refs) {
-          const key = hasAllNormals ? r.vi * 1_000_003 + r.ni : r.vi;
+          const key = hasAllNormals || hasAllUvs
+            ? `${r.vi}:${hasAllNormals ? r.ni : ""}:${hasAllUvs ? r.ti : ""}`
+            : `${r.vi}`;
           let mapped = remap.get(key);
           if (mapped === undefined) {
             mapped = posOut.length / 3;
             remap.set(key, mapped);
             posOut.push(verts[r.vi * 3], verts[r.vi * 3 + 1], verts[r.vi * 3 + 2]);
             if (hasAllNormals) nrmOut.push(norms[r.ni * 3], norms[r.ni * 3 + 1], norms[r.ni * 3 + 2]);
+            if (hasAllUvs) uvOut.push(texCoords[r.ti * 2], texCoords[r.ti * 2 + 1]);
           }
           idxOut.push(mapped);
         }
@@ -1075,6 +1236,7 @@ export function parseObj(text: string, baseDir?: string): RawScene {
         indices: new Uint32Array(idxOut),
       };
       if (hasAllNormals) prim.normals = new Float32Array(nrmOut);
+      if (hasAllUvs) prim.uvs = new Float32Array(uvOut);
       if (mi !== undefined) prim.material = mi;
       primitives.push(prim);
     }

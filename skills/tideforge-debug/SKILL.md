@@ -43,7 +43,8 @@ Read the **first `err` line** only, apply its `fix:`, rerun. Warnings do not blo
 | TF042 | warn | unused palette key | use it on a part or remove it |
 | TF043 | info | alpha material | expected for glass; prefer opaque if sorting not needed |
 | TF044 | warn | duplicate material names | rename keys |
-| TF045 | error | textured primitive without UVs | built-in geometry auto-UVs; remove the texture from custom/external geometry |
+| TF045/TF046 | error | UVs missing / invalid | built-ins auto-UV; fix UVs (`uvBox`/`uvTransform`) |
+| TF047/TF048 | error | bad tangents / texture budget | `computeTangents(g)`; lower mapSize or raise budget |
 
 ## Budget cuts (cheapest first)
 

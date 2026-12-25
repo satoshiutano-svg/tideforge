@@ -330,7 +330,7 @@ test("tube along a polyline is a closed outward mesh with caps", () => {
   assertGeometryIntegrity(loop, "tube closed");
   const open = tube({ points: [[0, 0, 0], [0, 2, 0]], radius: 0.1, caps: false });
   assertGeometryIntegrity(open, "tube no caps");
-  assert.equal(vertexCount(open), 16);
+  assert.equal(vertexCount(open), 18); // 2 rings x (8 radial + 1 UV seam)
   void g;
 });
 
@@ -603,7 +603,7 @@ test("GLB container and glTF document are valid", () => {
 
   // Geometry accessors match compiled parts.
   assert.equal(doc.meshes.length, 2);
-  assert.equal(doc.accessors.length, 6); // pos + normal + indices per mesh
+  assert.equal(doc.accessors.length, 8); // pos + normal + uv + indices per mesh
   const basePos = doc.accessors[doc.meshes[0].primitives[0].attributes.POSITION];
   assert.equal(basePos.count, asset.parts[0].geometry.positions.length / 3);
   assert.deepEqual(basePos.min, [-1, -0.5, -1]);

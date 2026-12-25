@@ -12,7 +12,7 @@ import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 import { TEMPLATE_NAMES, getTemplate, renderTemplate } from "./templates.ts";
 
-export const VERSION = "0.1.3";
+export const VERSION = "0.2.0";
 
 export {
   SKILLS,
@@ -87,8 +87,9 @@ sphere({radius,widthSegments?,heightSegments?}) · torus({radius,tube,radialSegm
 loft({sections:[{z,points:[[x,y]]}],cap?,smooth?}) · tube({points:[[x,y,z]],radius,radialSegments?,closed?,caps?})
 extrude({points:[[x,y]],depth}) // XY outline extruded along Z, centred
 transformGeometry(g,{pos?,rot?,scale?,quat?}) · mergeGeometries(gs) · flatFaces(g) · flatGeometry(g) · smoothNormals(pos,idx)
-MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"brick"|"concrete"|"rust"|"leather"|"paint"|"checker"} // texture every major surface by default
-Budget: {triangles?,bytes?,parts?,maxDimension?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
+UVs/tangents: all primitives author UVs (1 unit=1m) · ensureGeometryUv(g) · uvBox/uvPlanar/uvCylindrical/uvSpherical(g,opts) · uvTransform(g,{scale?,offset?,rotation?}) · computeTangents(g) (glTF VEC4)
+MaterialSpec: {color,roughness?,metallic?,alpha?,emissive?,emissiveStrength?,doubleSided?,texture?:"wood"|"metal"|"fabric"|"stone"|"brick"|"concrete"|"rust"|"leather"|"paint"|"checker",maps?:{albedo?,normal?,orm?,normalScale?},mapSize?:256|512|1024|2048} // texture legacy or PBR maps (auto UVs/tangents)
+Budget: {triangles?,bytes?,parts?,maxDimension?,textureBytes?,textureCount?} (code defaults 40000 tris / 2000000 glb bytes / 400 parts; set explicit budgets)
 Transform: {pos?:[x,y,z],rot?:[x,y,z] radians,scale?:number|[x,y,z],quat?:[x,y,z,w]}
 Recipe: scaffold with "./tideforge new <template> <name> --quick" (templates: ${TEMPLATE_NAMES.join(", ")}) or write recipes/<name>.ts from the starter recipe in "tideforge skill tideforge" · fast loop: "tideforge quick recipe.ts"
 Skills (8): tideforge, tideforge-reference, tideforge-recipe, tideforge-materials, tideforge-look, tideforge-debug, tideforge-workflow, tideforge-mcp — the front door "tideforge" alone covers the fast path; MCP tideforge_skill {name} or CLI "tideforge skill <name>".`;

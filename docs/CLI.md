@@ -100,13 +100,13 @@ Writes `refs.png` (2048×2048, row-major numbered tiles 1..N), individual `ref1.
 
 `tideforge quick` renders this sheet in fast 1K mode (1024²) together with the GLB and inspect in one command. `view` renders any single angle or recipe camera preset without a full build.
 
-Previews render in parallel worker processes: whole-image workers for hero/sheet/diagnostics, and four hidden `__views_tile` workers whose raw RGBA tiles are composed into `views.png` in the parent (`--preview all` costs roughly the slowest image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Textures are sampled through cached procedural mip chains (256 → 32), SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
+Previews render in parallel worker processes: whole-image workers for hero/sheet/diagnostics, and four hidden `__views_tile` workers whose raw RGBA tiles are composed into `views.png` in the parent (`--preview all` costs roughly the slowest image). Set `TIDEFORGE_SERIAL_PREVIEWS=1` to force serial rendering. Legacy textures and PBR maps are sampled through authored UVs with cached mip chains; normal maps perturb the tangent frame (OpenGL +Y-up) and ORM maps drive AO, roughness and metallic. SSAO uses precomputed sample offsets, specular highlights use a 1024-step table instead of per-pixel `Math.pow`, sheet labels use an embedded Lato bitmap atlas (`src/font-atlas.ts`, OFL — no runtime fonts), and PNG uses unfiltered scanlines with tuned zlib levels (4, or 1 with `--fast`).
 
 ## Inspect and gremlin codes
 
-`inspect` works on every supported format: GLB, glTF (+ external `.bin` or data URI), OBJ (+ `.mtl`), binary/ASCII STL, binary/ASCII PLY. It checks container structure, accessors, node graph, indices, normals, winding, degenerates, bounds and budgets, and reports materials, top parts, sha256 and optional ASCII.
+`inspect` works on every supported format: GLB, glTF (+ external `.bin` or data URI), OBJ (+ `.mtl`), binary/ASCII STL, binary/ASCII PLY. It checks container structure, accessors (including `TEXCOORD_0`/`TANGENT` and embedded PNG headers), node graph, indices, normals, UVs, tangents, winding, degenerates, bounds and budgets, and reports materials (map flags), texture inventory/bytes, texel density, top parts, sha256 and optional ASCII.
 
-Stable gremlin codes: `TF001` non-finite · `TF002` empty geometry · `TF003` bad container · `TF010` non-unit normal · `TF011` degenerate triangle · `TF012` index out of range · `TF013` winding mismatch (warn) · `TF014` bad accessor · `TF015` bad structure · `TF016` bad node graph · `TF018` bad material · `TF020`–`TF023` budgets (tris/bytes/parts/max-dim) · `TF030` tiny · `TF031` flat · `TF032` huge · `TF040` missing normals · `TF041` no materials (info) · `TF042` unused material (info) · `TF043` alpha material (info) · `TF044` duplicate material name · `TF045` texture without UVs.
+Stable gremlin codes: `TF001` non-finite · `TF002` empty geometry · `TF003` bad container · `TF010` non-unit normal · `TF011` degenerate triangle · `TF012` index out of range · `TF013` winding mismatch (warn) · `TF014` bad accessor · `TF015` bad structure · `TF016` bad node graph · `TF018` bad material · `TF020`–`TF023` budgets (tris/bytes/parts/max-dim) · `TF030` tiny · `TF031` flat · `TF032` huge · `TF040` missing normals · `TF041` no materials (info) · `TF042` unused material (info) · `TF043` alpha material (info) · `TF044` duplicate material name · `TF045` texture without UVs · `TF046` bad UVs · `TF047` bad tangents · `TF048` texture budget (only when `budget.textureCount`/`textureBytes` is set).
 
 ## Agent workflow
 
@@ -186,11 +186,12 @@ Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (meas
 
 ```
 src/core.ts        math, color, textures, materials, scene DSL, compiler, camera presets, quatLookAt
-src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, flat/merge helpers
-src/formats.ts     GLB/glTF(+embedded PNG textures + cameras), OBJ/MTL, STL, PLY, format readers
-src/texture-data.ts generated base64 PNGs for the 10 procedural textures (npm run textures:sync)
-src/diagnose.ts    validation, checks, gremlin catalogue, inspect, report, snapshot compare
-src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
+src/geometry.ts    box, cylinder, cone, sphere, torus, lathe, loft, tube, extrude, authored UVs, tangents, flat/merge helpers
+src/maps.ts        procedural albedo/normal/ORM map data + deterministic pure-JS PNG encoder
+src/formats.ts     GLB/glTF(+embedded PNG maps/tangents + cameras), OBJ/MTL(+PNG sidecars), STL, PLY, format readers
+src/texture-data.ts generated base64 PNGs for the 10 legacy procedural textures (npm run textures:sync)
+src/diagnose.ts    validation, checks, gremlin catalogue, inspect (UV/tangent/map/texture stats), report, snapshot compare
+src/render.ts      rasterizer, SSAO, UV map sampling (albedo/normal/ORM), preview modes, views sheet, fixed cameras, sheets, label text, PNG encoder
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
 src/build.ts       recipe loader, build pipeline, parallel preview workers, manifest/report, check, custom views
 src/cli.ts         terse CLI (quick, build, view, check, inspect, compare, mcp, skill, learn, refs)
@@ -225,6 +226,7 @@ licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
 tests/agent.test.ts        skills/content contracts, quick, MCP, CLI, learn gating
+tests/maps.test.ts         UV/tangent conventions, PBR map data/PNG, glTF/OBJ maps, texture budget, UV preview
 ```
 
 ## Development
@@ -237,7 +239,7 @@ npm run skills:sync                         # after editing any skills/<name>/SK
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
 npm run parity -- --gates                   # 15 Node ↔ tiny parity checks + size/speed gates
-git tag v0.1.3 && git push origin v0.1.3    # publishes the 4 binaries + SHA256SUMS release (maintainers)
+git tag v0.2.0 && git push origin v0.2.0    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts quick examples/lantern.ts
@@ -254,8 +256,8 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 ## Honest limits
 
 - The renderer is a CPU rasterizer (no PBR image-based lighting, no runtime lights beyond the fixed studio rig, no shadows across transparent parts); previews are for validation and presentation, not offline film rendering.
-- Procedural textures are 10 tileable greyscale patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `checker`) chosen by name and multiplied by the material color; recipes cannot upload arbitrary image files and there are no normal/roughness/occlusion texture maps yet. Realistic output comes from combining textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
+- Procedural textures are 10 tileable patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `checker`) chosen by name. The legacy `texture` field emits a 128 px albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` (with `mapSize` 256–2048) generates PBR albedo, tangent-space normal (OpenGL +Y-up) and packed ORM maps on authored UVs, plus tangents for normal-mapped meshes. Recipes cannot upload arbitrary image files yet, and there is no unwrap/atlas/bake step. Realistic output comes from combining maps/textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux and Apple Silicon (Windows and Intel macOS: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
-- Scope for v0.1.3 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
+- Scope for v0.2.0 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
 - The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it). `refs` decodes only JPEG and PNG (pure TS) and skips WebP/AVIF/GIF candidates; its 2K composite is a reference contact sheet, not a game-ready texture.

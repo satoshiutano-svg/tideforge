@@ -367,6 +367,19 @@ export const TEXTURE_KINDS: TextureKind[] = [
   "wood", "metal", "fabric", "stone", "brick", "concrete", "rust", "leather", "paint", "checker",
 ];
 
+/** Procedural PBR map set (0.2a: kinds only, resolved at build time). */
+export interface MaterialMaps {
+  albedo?: TextureKind;
+  normal?: TextureKind;
+  orm?: TextureKind;
+  /** Normal map strength, default 1. */
+  normalScale?: number;
+}
+
+export const MAP_SIZES = [256, 512, 1024, 2048] as const;
+export type MapSize = (typeof MAP_SIZES)[number];
+export const DEFAULT_MAP_SIZE: MapSize = 256;
+
 export interface MaterialSpec {
   /** sRGB colour: "#rrggbb" or [r, g, b] in 0-255. */
   color: ColorInput;
@@ -380,8 +393,12 @@ export interface MaterialSpec {
   /** 0..1, default 1. Values < 1 export as alphaMode BLEND. */
   alpha?: number;
   doubleSided?: boolean;
-  /** Optional tileable procedural texture (also drawn in previews). */
+  /** Legacy 128px tileable albedo-only texture (also drawn in previews). */
   texture?: TextureKind;
+  /** Procedural PBR maps: albedo / normal / ORM generated at mapSize. */
+  maps?: MaterialMaps;
+  /** Generated map resolution, default 256 (256|512|1024|2048). */
+  mapSize?: MapSize;
 }
 
 // Tileable procedural patterns (u, v wrap at 0..1; returns a 0..1 grey multiplier).
@@ -515,6 +532,10 @@ export interface Budget {
   parts?: number;
   /** Longest bounding-box edge in metres. */
   maxDimension?: number;
+  /** Optional cap on embedded texture/image bytes (checks only when set). */
+  textureBytes?: number;
+  /** Optional cap on embedded texture/image count (checks only when set). */
+  textureCount?: number;
 }
 
 export const DEFAULT_BUDGET = {
@@ -630,6 +651,8 @@ export interface ResolvedMaterial {
   emissiveLinear: Rgb | null;
   emissiveStrength: number;
   texture: TextureKind | null;
+  maps: { albedo: TextureKind | null; normal: TextureKind | null; orm: TextureKind | null; normalScale: number };
+  mapSize: MapSize;
 }
 
 export function resolveMaterialSpec(label: string, spec: MaterialSpec): ResolvedMaterial {
@@ -647,6 +670,36 @@ export function resolveMaterialSpec(label: string, spec: MaterialSpec): Resolved
       throw new Error(`${label}: unknown texture "${spec.texture}" (allowed: ${TEXTURE_KINDS.join(", ")})`);
     }
     texture = spec.texture;
+  }
+  const validMap = (kind: unknown, field: string): TextureKind | null => {
+    if (kind === undefined) return null;
+    if (typeof kind !== "string" || !TEXTURE_KINDS.includes(kind as TextureKind)) {
+      throw new Error(`${label}: unknown maps.${field} "${String(kind)}" (allowed: ${TEXTURE_KINDS.join(", ")})`);
+    }
+    return kind as TextureKind;
+  };
+  let maps = { albedo: null as TextureKind | null, normal: null as TextureKind | null, orm: null as TextureKind | null, normalScale: 1 };
+  if (spec.maps !== undefined) {
+    if (!spec.maps || typeof spec.maps !== "object" || Array.isArray(spec.maps)) {
+      throw new Error(`${label}: maps must be an object { albedo?, normal?, orm?, normalScale? }`);
+    }
+    const normalScale = spec.maps.normalScale ?? 1;
+    if (typeof normalScale !== "number" || !Number.isFinite(normalScale) || normalScale < 0) {
+      throw new Error(`${label}: maps.normalScale must be a non-negative finite number`);
+    }
+    maps = {
+      albedo: validMap(spec.maps.albedo, "albedo"),
+      normal: validMap(spec.maps.normal, "normal"),
+      orm: validMap(spec.maps.orm, "orm"),
+      normalScale,
+    };
+  }
+  let mapSize: MapSize = DEFAULT_MAP_SIZE;
+  if (spec.mapSize !== undefined) {
+    if (!MAP_SIZES.includes(spec.mapSize)) {
+      throw new Error(`${label}: mapSize must be one of ${MAP_SIZES.join(", ")}`);
+    }
+    mapSize = spec.mapSize;
   }
   let emissiveHex: string | null = null;
   let emissiveLinear: Rgb | null = null;
@@ -670,6 +723,8 @@ export function resolveMaterialSpec(label: string, spec: MaterialSpec): Resolved
     emissiveLinear,
     emissiveStrength,
     texture,
+    maps,
+    mapSize,
   };
 }
 
@@ -683,6 +738,11 @@ function materialSignature(m: ResolvedMaterial): string {
     m.emissiveHex,
     m.emissiveStrength,
     m.texture,
+    m.maps.albedo,
+    m.maps.normal,
+    m.maps.orm,
+    m.maps.normalScale,
+    m.mapSize,
   ]);
 }
 
@@ -742,6 +802,22 @@ function validateGeometry(geometry: Geometry, ctx: string): void {
   for (let i = 0; i < indices.length; i++) {
     if (indices[i] >= vCount) throw new Error(`${ctx}: index ${indices[i]} at ${i} exceeds vertex count ${vCount}`);
   }
+  if (geometry.uv !== undefined) {
+    if (!(geometry.uv instanceof Float32Array) || geometry.uv.length !== vCount * 2) {
+      throw new Error(`${ctx}: uv must be a Float32Array with 2 values per vertex (${vCount * 2})`);
+    }
+    for (let i = 0; i < geometry.uv.length; i++) {
+      if (!Number.isFinite(geometry.uv[i])) throw new Error(`${ctx}: non-finite uv at component ${i}`);
+    }
+  }
+  if (geometry.tangents !== undefined) {
+    if (!(geometry.tangents instanceof Float32Array) || geometry.tangents.length !== vCount * 4) {
+      throw new Error(`${ctx}: tangents must be a Float32Array with 4 values per vertex (${vCount * 4})`);
+    }
+    for (let i = 0; i < geometry.tangents.length; i++) {
+      if (!Number.isFinite(geometry.tangents[i])) throw new Error(`${ctx}: non-finite tangent at component ${i}`);
+    }
+  }
 }
 
 export interface CompiledPart {
@@ -786,6 +862,8 @@ export interface ResolvedBudget {
   bytes: number;
   parts: number;
   maxDimension?: number;
+  textureBytes?: number;
+  textureCount?: number;
 }
 
 export interface CompiledAsset {
@@ -981,6 +1059,8 @@ export function compileAsset(spec: AssetSpec): CompiledAsset {
     bytes: spec.budget?.bytes ?? DEFAULT_BUDGET.bytes,
     parts: spec.budget?.parts ?? DEFAULT_BUDGET.parts,
     ...(spec.budget?.maxDimension !== undefined ? { maxDimension: spec.budget.maxDimension } : {}),
+    ...(spec.budget?.textureBytes !== undefined ? { textureBytes: spec.budget.textureBytes } : {}),
+    ...(spec.budget?.textureCount !== undefined ? { textureCount: spec.budget.textureCount } : {}),
   };
 
   const background = spec.background ?? "#0d1a26";

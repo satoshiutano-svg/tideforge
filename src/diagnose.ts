@@ -15,7 +15,9 @@ import {
   type RawScene,
   loadRawScene,
   readGlb,
+  textureSummary,
 } from "./formats.ts";
+import { pngInfo } from "./maps.ts";
 
 export interface CheckResult {
   id: string;
@@ -79,6 +81,20 @@ export function validateGltfStructure(doc: any, bin: Uint8Array): string[] {
         const nrm = doc.accessors?.[nrmIdx];
         if (!nrm || nrm.count !== pos.count || nrm.type !== "VEC3") errors.push(`${where}: NORMAL mismatch`);
       }
+      const uvIdx = prim.attributes?.TEXCOORD_0;
+      if (uvIdx !== undefined) {
+        const uv = doc.accessors?.[uvIdx];
+        if (!uv || uv.count !== pos.count || uv.type !== "VEC2" || uv.componentType !== 5126) {
+          errors.push(`${where}: TEXCOORD_0 must be float VEC2 matching POSITION count`);
+        }
+      }
+      const tanIdx = prim.attributes?.TANGENT;
+      if (tanIdx !== undefined) {
+        const tan = doc.accessors?.[tanIdx];
+        if (!tan || tan.count !== pos.count || tan.type !== "VEC4" || tan.componentType !== 5126) {
+          errors.push(`${where}: TANGENT must be float VEC4 matching POSITION count`);
+        }
+      }
       if (prim.material === undefined || !doc.materials?.[prim.material]) errors.push(`${where}: bad material`);
       if (prim.mode !== undefined && prim.mode !== 4) errors.push(`${where}: mode must be 4 (triangles)`);
       const idxAcc = doc.accessors?.[prim.indices];
@@ -111,15 +127,38 @@ export function validateGltfStructure(doc: any, bin: Uint8Array): string[] {
     if (!pbr || !Array.isArray(pbr.baseColorFactor) || pbr.baseColorFactor.length !== 4) {
       errors.push(`material[${i}]: missing baseColorFactor RGBA`);
     }
-    const bct = pbr?.baseColorTexture;
-    if (bct !== undefined) {
-      const tex = doc.textures?.[bct.index];
-      if (!tex) errors.push(`material[${i}]: bad baseColorTexture index ${bct.index}`);
-      else if (tex.source === undefined || !doc.images?.[tex.source]) errors.push(`material[${i}]: texture ${bct.index} has bad image`);
-      else {
-        const img = doc.images[tex.source];
-        const bv = doc.bufferViews?.[img.bufferView];
-        if (img.bufferView === undefined || !bv) errors.push(`material[${i}]: image ${tex.source} has bad bufferView`);
+    const refs: Array<[string, any]> = [
+      ["baseColorTexture", pbr?.baseColorTexture],
+      ["metallicRoughnessTexture", pbr?.metallicRoughnessTexture],
+      ["normalTexture", m.normalTexture],
+      ["occlusionTexture", m.occlusionTexture],
+      ["emissiveTexture", m.emissiveTexture],
+    ];
+    for (const [label, ref] of refs) {
+      if (ref === undefined) continue;
+      const tex = doc.textures?.[ref?.index];
+      if (!tex) {
+        errors.push(`material[${i}]: bad ${label} index ${ref?.index}`);
+        continue;
+      }
+      if (tex.source === undefined || !doc.images?.[tex.source]) {
+        errors.push(`material[${i}]: ${label} texture ${ref.index} has bad image`);
+        continue;
+      }
+      const img = doc.images[tex.source];
+      const bv = doc.bufferViews?.[img.bufferView];
+      if (img.bufferView === undefined || !bv) {
+        errors.push(`material[${i}]: image ${tex.source} has bad bufferView`);
+        continue;
+      }
+      if (img.mimeType !== "image/png") errors.push(`material[${i}]: ${label} image mimeType must be image/png`);
+      const off = bv.byteOffset ?? 0;
+      const png = pngInfo(bin.subarray(off, off + Math.min(bv.byteLength, 64)));
+      if (!png.valid || png.width === 0 || png.height === 0) {
+        errors.push(`material[${i}]: ${label} image is not a valid PNG`);
+      }
+      if (label === "normalTexture" && ref.scale !== undefined && !(typeof ref.scale === "number" && ref.scale >= 0)) {
+        errors.push(`material[${i}]: normalTexture.scale must be >= 0`);
       }
     }
   });
@@ -168,12 +207,26 @@ export function runChecks(asset: CompiledAsset, glb: Uint8Array): CheckResult[] 
   let badNormals = 0;
   let zeroArea = 0;
   let triTotal = 0;
+  let badUvs = 0;
+  let badTangents = 0;
   for (const p of asset.parts) {
-    const { positions, normals, indices } = p.geometry;
+    const { positions, normals, indices, uv, tangents } = p.geometry;
     const vCount = positions.length / 3;
     for (let i = 0; i < normals.length; i += 3) {
       const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]);
       if (Math.abs(l - 1) > 0.01) badNormals++;
+    }
+    if (uv) {
+      if (uv.length !== vCount * 2) badUvs++;
+      for (let i = 0; i < uv.length; i++) if (!Number.isFinite(uv[i])) badUvs++;
+    }
+    if (tangents) {
+      if (tangents.length !== vCount * 4) badTangents++;
+      for (let i = 0; i + 3 < tangents.length; i += 4) {
+        const tx = tangents[i], ty = tangents[i + 1], tz = tangents[i + 2], tw = tangents[i + 3];
+        if (!Number.isFinite(tx) || !Number.isFinite(ty) || !Number.isFinite(tz) || !Number.isFinite(tw)) badTangents++;
+        else if (Math.abs(Math.hypot(tx, ty, tz) - 1) > 0.01 || Math.abs(Math.abs(tw) - 1) > 1e-3) badTangents++;
+      }
     }
     for (let i = 0; i < indices.length; i += 3) {
       const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
@@ -190,11 +243,13 @@ export function runChecks(asset: CompiledAsset, glb: Uint8Array): CheckResult[] 
   }
   results.push({
     id: "geometry",
-    ok: badNormals === 0 && zeroArea === 0,
+    ok: badNormals === 0 && zeroArea === 0 && badUvs === 0 && badTangents === 0,
     detail:
-      badNormals === 0 && zeroArea === 0
+      badNormals === 0 && zeroArea === 0 && badUvs === 0 && badTangents === 0
         ? `${asset.stats.parts} parts, ${triTotal} triangles, unit normals, no degenerate triangles`
-        : `${badNormals} non-unit normal(s), ${zeroArea} degenerate/invalid triangle(s)`,
+        : `${badNormals} non-unit normal(s), ${zeroArea} degenerate/invalid triangle(s)` +
+          (badUvs > 0 ? `, ${badUvs} invalid UV(s)` : "") +
+          (badTangents > 0 ? `, ${badTangents} invalid tangent(s)` : ""),
   });
 
   // 2. Bounds sanity
@@ -233,6 +288,19 @@ export function runChecks(asset: CompiledAsset, glb: Uint8Array): CheckResult[] 
       detail: `max dimension ${maxDim.toFixed(2)} / ${asset.budget.maxDimension} ${asset.units}`,
     });
   }
+  const textureCheck = asset.budget.textureBytes !== undefined || asset.budget.textureCount !== undefined;
+  if (textureCheck) {
+    const tex = textureSummary(asset);
+    const okBytes = asset.budget.textureBytes === undefined || tex.bytes <= asset.budget.textureBytes;
+    const okCount = asset.budget.textureCount === undefined || tex.count <= asset.budget.textureCount;
+    results.push({
+      id: "texture-budget",
+      ok: okBytes && okCount,
+      detail: `${tex.count} texture(s), ${(tex.bytes / 1024).toFixed(1)} KB` +
+        (asset.budget.textureCount !== undefined ? ` / ${asset.budget.textureCount}` : "") +
+        (asset.budget.textureBytes !== undefined ? ` / ${(asset.budget.textureBytes / 1024).toFixed(0)} KB` : ""),
+    });
+  }
 
   // 4. GLB structure
   const structural = validateGlbStructure(glb);
@@ -264,6 +332,9 @@ export interface Gremlin {
 }
 
 export const GREMLINS: Record<string, { id: string; severity: Severity; title: string; fix: string }> = {
+  TF046: { id: "bad-uvs", severity: "error", title: "UV coordinates contain non-finite values or wrong count", fix: "Regenerate geometry or UV helpers; check for NaN in custom UV transforms." },
+  TF047: { id: "bad-tangents", severity: "error", title: "Tangent vectors are not unit length or handedness is not +/-1", fix: "Use computeTangents(geometry) or the built-in primitives' UVs." },
+  TF048: { id: "texture-budget", severity: "error", title: "Texture budget exceeded", fix: "Lower mapSize, reuse kinds, or raise budget.textureBytes/textureCount." },
   TF001: { id: "non-finite", severity: "error", title: "NaN or Infinity in geometry data", fix: "Remove zero-length normalize()/division; regenerate with geometry helpers." },
   TF002: { id: "empty-geometry", severity: "error", title: "Asset has no triangles", fix: "Add at least one part(...) with non-empty geometry." },
   TF003: { id: "bad-container", severity: "error", title: "GLB container or glTF document is invalid", fix: "Rebuild the asset; the file is truncated or hand-edited." },
@@ -316,6 +387,9 @@ export interface GeometryAnalysis {
   nonFinite: number;
   nonUnitNormals: number;
   missingNormals: number;
+  nonFiniteUvs: number;
+  missingUvs: number;
+  badTangents: number;
   degenerate: number;
   badIndices: number;
   windingMismatch: number;
@@ -324,6 +398,7 @@ export interface GeometryAnalysis {
 
 export function analyzePrimitives(prims: RawPrimitive[]): GeometryAnalysis {
   let vertices = 0, triangles = 0, nonFinite = 0, nonUnitNormals = 0, missingNormals = 0;
+  let nonFiniteUvs = 0, missingUvs = 0, badTangents = 0;
   let degenerate = 0, badIndices = 0, windingMismatch = 0;
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -363,6 +438,25 @@ export function analyzePrimitives(prims: RawPrimitive[]): GeometryAnalysis {
         if (Math.abs(l - 1) > 0.01) nonUnitNormals++;
       }
     }
+    if (prim.uvs) {
+      if (prim.uvs.length !== vc * 2) {
+        for (let i = 0; i < prim.uvs.length; i++) if (!Number.isFinite(prim.uvs[i])) nonFiniteUvs++;
+      } else {
+        for (let i = 0; i < prim.uvs.length; i++) if (!Number.isFinite(prim.uvs[i])) nonFiniteUvs++;
+      }
+    } else {
+      missingUvs += vc;
+    }
+    if (prim.tangents) {
+      if (prim.tangents.length !== vc * 4) badTangents++;
+      else {
+        for (let i = 0; i + 3 < prim.tangents.length; i += 4) {
+          const tx = prim.tangents[i], ty = prim.tangents[i + 1], tz = prim.tangents[i + 2], tw = prim.tangents[i + 3];
+          if (!Number.isFinite(tx) || !Number.isFinite(ty) || !Number.isFinite(tz) || !Number.isFinite(tw)) badTangents++;
+          else if (Math.abs(Math.hypot(tx, ty, tz) - 1) > 0.01 || Math.abs(Math.abs(tw) - 1) > 1e-3) badTangents++;
+        }
+      }
+    }
     for (let t = 0; t < idx.length; t += 3) {
       const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
       if (i0 >= vc || i1 >= vc || i2 >= vc) {
@@ -397,7 +491,7 @@ export function analyzePrimitives(prims: RawPrimitive[]): GeometryAnalysis {
     const center: [number, number, number] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
     bounds = { min, max, size, center };
   }
-  return { vertices, triangles, nonFinite, nonUnitNormals, missingNormals, degenerate, badIndices, windingMismatch, bounds };
+  return { vertices, triangles, nonFinite, nonUnitNormals, missingNormals, nonFiniteUvs, missingUvs, badTangents, degenerate, badIndices, windingMismatch, bounds };
 }
 
 // ---------------------------------------------------------------------------
@@ -457,6 +551,8 @@ export function diagnoseRaw(raw: RawScene, structureErrors: string[] = []): RawD
   if (analysis.badIndices > 0) gremlins.push(makeGremlin("TF012", `${fmt(analysis.badIndices)} triangle(s) with out-of-range indices`, analysis.badIndices));
   if (analysis.windingMismatch > 0) gremlins.push(makeGremlin("TF013", `${fmt(analysis.windingMismatch)} triangle(s) wound against their normals`, analysis.windingMismatch));
   if (analysis.missingNormals > 0) gremlins.push(makeGremlin("TF040", `${fmt(analysis.missingNormals)} vertices without normals`, analysis.missingNormals));
+  if (analysis.nonFiniteUvs > 0) gremlins.push(makeGremlin("TF046", `${fmt(analysis.nonFiniteUvs)} non-finite UV component(s)`, analysis.nonFiniteUvs));
+  if (analysis.badTangents > 0) gremlins.push(makeGremlin("TF047", `${fmt(analysis.badTangents)} invalid tangent(s)`, analysis.badTangents));
 
   // Bounds heuristics.
   if (analysis.bounds && analysis.triangles > 0) {
@@ -539,6 +635,9 @@ export interface InspectResult {
   gremlins: Gremlin[];
   materials: RawMaterial[];
   topParts: Array<[string, number]>;
+  textures?: Array<{ name: string; role: string; width: number; height: number; bytes: number }>;
+  /** Approximate texel density: texels per metre across mapped surfaces. */
+  texelDensity?: number;
   ascii?: string;
 }
 
@@ -567,7 +666,13 @@ function rawToAsset(raw: RawScene, analysis: GeometryAnalysis): CompiledAsset {
     return {
       name: prim.name || `part_${i}`,
       path: `root/${prim.name || `part_${i}`}`,
-      geometry: { positions, normals, indices: prim.indices },
+      geometry: {
+        positions,
+        normals,
+        indices: prim.indices,
+        ...(prim.uvs ? { uv: prim.uvs } : {}),
+        ...(prim.tangents ? { tangents: prim.tangents } : {}),
+      },
       material: prim.material !== undefined && prim.material >= 0 && prim.material < materials.length ? prim.material : 0,
       trs,
       localMatrix: I,
@@ -615,6 +720,61 @@ export function inspectFile(filePath: string, opts: InspectOptions = {}): Inspec
   }
   const topParts = [...byName.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const analysis = diag.analysis;
+  let textures: InspectResult["textures"];
+  let texelDensity: number | undefined;
+  if (gltf) {
+    const doc = gltf.doc as any;
+    const roles = new Map<number, string>();
+    for (const m of doc.materials ?? []) {
+      const refs: Array<[string, any]> = [
+        ["baseColor", m.pbrMetallicRoughness?.baseColorTexture],
+        ["normal", m.normalTexture],
+        ["orm", m.occlusionTexture ?? m.pbrMetallicRoughness?.metallicRoughnessTexture],
+      ];
+      for (const [role, ref] of refs) {
+        if (ref === undefined) continue;
+        const tex = doc.textures?.[ref.index];
+        if (tex?.source !== undefined && !roles.has(tex.source)) roles.set(tex.source, role);
+      }
+    }
+    const list: NonNullable<InspectResult["textures"]> = [];
+    let maxDim = 0;
+    (doc.images ?? []).forEach((img: any, i: number) => {
+      const bv = doc.bufferViews?.[img.bufferView];
+      if (!bv) return;
+      const bytes = gltf.bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+      const info = pngInfo(bytes);
+      if (info.valid) maxDim = Math.max(maxDim, info.width, info.height);
+      list.push({
+        name: img.name ?? `image_${i}`,
+        role: roles.get(i) ?? "texture",
+        width: info.width,
+        height: info.height,
+        bytes: bytes.byteLength,
+      });
+    });
+    if (list.length > 0) textures = list;
+    if (maxDim > 0) {
+      let worldArea = 0, uvArea = 0;
+      for (const prim of raw.primitives) {
+        if (!prim.uvs) continue;
+        const P = prim.positions, UV = prim.uvs, idx = prim.indices;
+        for (let t = 0; t < idx.length; t += 3) {
+          const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+          const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2];
+          const vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2];
+          const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
+          const du1 = UV[b * 2] - UV[a * 2], dv1 = UV[b * 2 + 1] - UV[a * 2 + 1];
+          const du2 = UV[c * 2] - UV[a * 2], dv2 = UV[c * 2 + 1] - UV[a * 2 + 1];
+          worldArea += Math.hypot(wx, wy, wz) * 0.5;
+          uvArea += Math.abs(du1 * dv2 - du2 * dv1) * 0.5;
+        }
+      }
+      if (worldArea > 1e-9 && uvArea > 0) {
+        texelDensity = Math.round(Math.sqrt(uvArea / worldArea) * maxDim * 10) / 10;
+      }
+    }
+  }
   let ascii: string | undefined;
   if (opts.ascii && raw.primitives.length > 0) {
     const asset = rawToAsset(raw, analysis);
@@ -640,6 +800,8 @@ export function inspectFile(filePath: string, opts: InspectOptions = {}): Inspec
     gremlins: diag.gremlins,
     materials: raw.materials,
     topParts,
+    ...(textures !== undefined ? { textures } : {}),
+    ...(texelDensity !== undefined ? { texelDensity } : {}),
     ...(ascii !== undefined ? { ascii } : {}),
   };
 }
@@ -659,6 +821,7 @@ const CHECK_GREMLIN: Record<string, string> = {
   "byte-budget": "TF021",
   "part-budget": "TF022",
   "max-dimension": "TF023",
+  "texture-budget": "TF048",
 };
 
 /** Diagnose a compiled asset by re-reading its exported GLB plus build checks. */
