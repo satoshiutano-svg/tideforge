@@ -164,7 +164,17 @@ const smokeEnv = isWin
   : { PATH: "/usr/bin:/bin", HOME: os.tmpdir() };
 const smoke = spawnSync(outFile, ["--version"], { encoding: "utf8", env: smokeEnv });
 if (smoke.status !== 0 || !smoke.stdout.startsWith("tideforge ")) {
-  console.error(`err smoke test failed (exit ${smoke.status}): ${smoke.stderr || smoke.stdout}`);
+  const smokeErr = smoke.stderr || smoke.stdout;
+  console.error(`err smoke test failed (exit ${smoke.status}): ${smokeErr}`);
+  const appLines = appJs.split("\n");
+  const m = /app\.js:(\d+):(\d+)/.exec(smokeErr);
+  if (m) {
+    const ln = Number(m[1]);
+    console.error(`app.js: ${appLines.length} lines; around line ${ln}:`);
+    for (let i = Math.max(1, ln - 3); i <= Math.min(appLines.length, ln + 3); i++) {
+      console.error(`${i}: ${JSON.stringify(appLines[i - 1])}`);
+    }
+  }
   process.exit(1);
 }
 console.log(
