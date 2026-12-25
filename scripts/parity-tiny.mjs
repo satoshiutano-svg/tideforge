@@ -537,7 +537,7 @@ check("new: scaffolded template recipe identical", () => {
   const file = "parity_chest.ts";
   sameText(fs.readFileSync(path.join(nodeOut, file), "utf8"), fs.readFileSync(path.join(tinyOut, file), "utf8"), "new recipe source");
   // The `next:` hint names the current entrypoint (`node src/cli.ts` vs `tideforge`).
-  const norm = (s, out) => normText(s).replaceAll(out, "<out>").replace(/next: (?:node src\/cli\.ts|tideforge) quick/, "next: <cli> quick");
+  const norm = (s, out) => normText(s).replaceAll(normText(out), "<out>").replace(/next: (?:node src\/cli\.ts|tideforge) quick/, "next: <cli> quick");
   return sameText(norm(n.stdout, nodeOut), norm(t.stdout, tinyOut), "new output");
 });
 
