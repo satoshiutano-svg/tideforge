@@ -12,7 +12,7 @@ import { addLesson, evaluateLessons, listLessons, lessonsPrompt } from "./learn.
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 import { TEMPLATE_NAMES, getTemplate, renderTemplate } from "./templates.ts";
 
-export const VERSION = "0.1.2";
+export const VERSION = "0.1.3";
 
 export {
   SKILLS,

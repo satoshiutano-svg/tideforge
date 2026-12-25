@@ -52,7 +52,7 @@ USAGE
   tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
   tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
                                                Gated lessons: add -> eval -> user approve -> prompt
-  tideforge refs "<subject>" [options]         Fetch 3-6 web reference images (no API key)
+  tideforge refs "<subject>" [options]         Fetch 4 web reference photos as one labeled 2K sheet (no API key)
   tideforge --help | --version
 
 NEW OPTIONS
@@ -98,8 +98,9 @@ VIEW OPTIONS
 
 REFS OPTIONS
   --name SLUG            Folder under /tmp/tideforge-refs/ (default: slug of subject)
-  --n N                  Number of images, 1-12 (default 6)
+  --n N                  Number of photos on the sheet, 1-12 (default 4)
   --out DIR              Exact output folder
+  --again                Skip photos already shown here and pull a fresh batch
 
 EXIT CODES  0 ok  ·  1 asset/check/regression failure  ·  2 usage or IO error
 `;
@@ -159,7 +160,7 @@ interface Parsed {
 }
 
 function parseArgv(argv: string[]): Parsed {
-  const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install", "quick"]);
+  const booleanFlags = new Set(["help", "version", "json", "ascii", "report", "fast", "no-ssao", "no-ground", "quiet", "no-preview", "install", "quick", "again"]);
   const valueFlags = new Set(["out", "format", "preview", "against", "ssaa", "hero-size", "hero-ssaa", "sheet-tile", "views-size", "tile-size", "home", "azimuth", "elevation", "fov", "size", "camera", "mode", "name", "n"]);
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
@@ -530,20 +531,24 @@ async function cmdRefs(parsed: Parsed): Promise<number> {
   const { args, flags } = parsed;
   const query = args.join(" ").trim();
   if (!query) throw new UsageError('refs needs a search phrase, e.g. "storm lantern"');
-  const n = intFlag(flags.n, "n", 1, 12) ?? 6;
+  const n = intFlag(flags.n, "n", 1, 12) ?? 4;
   const name = typeof flags.name === "string" ? flags.name : "";
   const out = typeof flags.out === "string" ? flags.out : undefined;
+  const again = flags.again === true;
   try {
-    const res = await fetchReferenceImages({ query, name, n, out });
-    console.log(`ok ${res.files.length} reference image${res.files.length === 1 ? "" : "s"} → ${res.outDir}`);
-    console.log(`  ${res.files.join(" ")} + sources.txt`);
-    console.log("next: open every image, then write the REFERENCE block in the recipe");
+    const res = await fetchReferenceImages({ query, name, n, out, again });
+    const count = res.count === res.requested ? `${res.count}` : `${res.count}/${res.requested}`;
+    console.log(`ok ${count} reference photo${res.count === 1 ? "" : "s"} → ${res.outDir}`);
+    console.log(`  refs.png 2048x2048 (numbered 1-${res.count}) + ${res.files.join(" ")} + sources.txt`);
+    console.log("next: open refs.png once (one vision input), then write the REFERENCE block; if the batch is weak, rerun refs --again");
     return 0;
   } catch (err) {
     if (!(err instanceof RefsError)) throw err;
     console.error(`err ${err.message}`);
     if (err.kind === "empty") {
       console.error("next: try a shorter/different search phrase, or use your browser/web-search image tools");
+    } else if (err.kind === "exhausted") {
+      console.error("next: try a different search phrase or --name folder, or delete .seen.json there to restart");
     } else {
       const fallbackDir = refsOutputDir({ query, name, out });
       console.error(`next: use your browser/web-search image tools, or curl a known image URL into ${fallbackDir}`);

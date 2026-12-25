@@ -15,7 +15,7 @@ tideforge compare <before> <after> [--json]  Diff two builds (dir or manifest.js
 tideforge mcp                                Start stdio MCP server
 tideforge skill [name] [--install [names...]]    List, print or install the 8 agent skills
 tideforge learn <list|add|eval|approve|reject|revert|prompt> [args]
-tideforge refs "<subject>" [--name SLUG] [--n N] [--out DIR]
+tideforge refs "<subject>" [--name SLUG] [--n N] [--out DIR] [--again]
 tideforge --help | --version
 ```
 
@@ -37,15 +37,16 @@ Compiles, writes the GLB + manifest, renders the fast 1024² four-angle `views.p
 
 ### `refs`
 
-Fetches 3–6 real reference images for a subject from general web image results (no API key), e.g. `tideforge refs "storm lantern" --name lantern --n 6`.
+Fetches 4 real reference photos for a subject from general web image results (no API key) and combines them into one numbered 2048×2048 contact sheet, e.g. `tideforge refs "storm lantern" --name lantern`.
 
 | Option | Meaning |
 | --- | --- |
 | `--name SLUG` | Folder under `/tmp/tideforge-refs/` (default: slug of the subject); on Windows under `%TEMP%/tideforge-refs/`. |
-| `--n N` | Number of images to download, 1–12 (default 6). |
+| `--n N` | Number of photos on the sheet, 1–12 (default 4 → 2×2 numbered tiles). |
 | `--out DIR` | Exact output folder (overrides `--name`). |
+| `--again` | Skip photos already shown in this folder and pull the next fresh ranked batch. |
 
-Writes `ref1.jpg` … `refN.jpg` plus `sources.txt` (title, site and source page per image); never writes into the repo. Images come from top results across sites, skipping banners/panoramas and duplicates, trying mid-size preview → original → thumbnail URLs in parallel. Node source uses built-in `fetch`; the single binary calls system `curl` on `PATH`. On failure it exits 1 with a `next:` fallback (your own image tools or `curl` a known URL); usage errors exit 2.
+Writes `refs.png` (2048×2048, row-major numbered tiles 1..N), individual `ref1.jpg` … `refN.jpg` (or `.png`), `sources.txt` (title, site and source page per photo) and hidden `.seen.json` (shown-result history for `--again`; delete it to reset). Never writes into the repo. Only JPEG and PNG are decoded (pure TS, same in Node and the tiny binary); WebP/AVIF/GIF candidates are skipped and the next candidate URL or ranked result fills in until N decodable, non-duplicate photos are collected. Search results skip banners/panoramas and duplicate URLs; candidate URLs are tried mid-size preview → original → thumbnail in parallel batches. `--again` skips results already shown in that folder and continues down the ranked results; when nothing fresh remains it exits 1 with a `next:` hint. Node source uses built-in `fetch`; the single binary calls system `curl` on `PATH`. On failure it exits 1 with a `next:` fallback (your own image tools or `curl` a known URL); usage errors exit 2.
 
 ### `build` options
 
@@ -124,7 +125,7 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 | Skill | Use when |
 | --- | --- |
 | `tideforge` | Start here: self-contained fast path (scaffold or edit → quick → 7-question QA → report), full API cheat sheet, starter recipe, primitive chooser, palettes, quick fixes, skill map. One load covers the normal task |
-| `tideforge-reference` | Look-before-you-model ritual: 3–6 real reference photos with material close-ups (fast key-free fetch via `tideforge refs`) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
+| `tideforge-reference` | Look-before-you-model ritual: 4 numbered reference photos in one 2K `refs.png` sheet (fast key-free fetch; `--again` pulls a fresh batch) → size anchors → REFERENCE block → compare loop; `assumed: true` fallback offline |
 | `tideforge-recipe` | Part breakdown menus (crate, table, chair, barrel, lantern, sword, car, house, tree, character), realistic layered starter recipe, realism/detail pass, shape patterns, common mistakes |
 | `tideforge-materials` | Complete copy-paste `palette: {}` blocks (wooden prop, furniture, vehicle, building, lantern) with textures on major surfaces + roughness/metallic/texture/alpha rules |
 | `tideforge-look` | 7-question visual QA including materials/textures/toy-look check, defect → fix table, `view` angles/modes, stop rule |
@@ -133,7 +134,7 @@ The 8 skills live in `skills/<name>/SKILL.md` and are embedded byte-identically 
 | `tideforge-mcp` | MCP config snippets, 9-tool map, compact call order |
 
 Skills spell commands as `./tideforge …` (standalone binary in your workspace folder); from a source checkout without the binary substitute `node src/cli.ts …`.
-Typical agent loop: load `tideforge` alone → `new <template> <name> --quick` or write `recipes/<name>.ts` from the starter recipe → real-world object with image tools/network: `refs` 3–6 photos and write the `REFERENCE` block (`tideforge-reference` has the full ritual) → open the one `views.png`, fix the biggest mismatch (≤3 blockout passes) → one realism/detail pass (textures on every major surface, secondary forms, hardware, wear) → report honestly. Offline or no image tools: keep `assumed: true` and continue.
+Typical agent loop: load `tideforge` alone → `new <template> <name> --quick` or write `recipes/<name>.ts` from the starter recipe → real-world object with image tools/network: `refs` 4 photos in one labeled 2K sheet and write the `REFERENCE` block (`tideforge-reference` has the full ritual; `--again` gets a fresh batch) → open the one `views.png`, fix the biggest mismatch (≤3 blockout passes) → one realism/detail pass (textures on every major surface, secondary forms, hardware, wear) → report honestly. Offline or no image tools: keep `assumed: true` and continue.
 
 ### MCP server
 
@@ -172,7 +173,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 `npm run binary` (`node scripts/build-tiny.mjs`) bundles the CLI once with Bun, then embeds it in **QuickJS 2025-09-13** (vendored under `native/quickjs/`, MIT) together with a small portable C host (`native/host.c`, `native/prelude.js`). Output `dist/tideforge` is one **~3 MB** executable (static on Linux) that:
 
 - runs all commands (`quick/build/view/check/inspect/compare/mcp/skill/learn/refs`) with Node/Bun/Python absent from `PATH` and a clean `HOME`;
-- fetches reference images in `refs` through system `curl` on `PATH` (Node source uses built-in `fetch`); missing `curl` exits 1 with a `next:` fallback, and no other command needs network or `curl`;
+- fetches, decodes (JPEG/PNG) and composes the single `refs.png` contact sheet in `refs` through system `curl` on `PATH` (Node source uses built-in `fetch`); missing `curl` exits 1 with a `next:` fallback, and no other command needs network or `curl`; PNG inflate and all image decoding run in pure JS/TS (no native image deps);
 - loads external TypeScript recipes with its own TS type stripper for the recipe subset (Node source uses `module.stripTypeScriptTypes`);
 - spawns parallel preview/tile workers by re-executing itself, and speaks MCP over stdio;
 - produces byte-identical GLB/glTF/OBJ/STL/PLY + manifest output on Linux and Apple Silicon (tight float tolerance on Windows and Intel macOS) and pixel-identical previews to Node source (checked by `npm run parity`).
@@ -193,7 +194,11 @@ src/render.ts      rasterizer, SSAO, mipmapped textures, preview modes, views sh
 src/font-atlas.ts  embedded Lato glyph atlas (OFL) for preview labels — no runtime fonts
 src/build.ts       recipe loader, build pipeline, parallel preview workers, manifest/report, check, custom views
 src/cli.ts         terse CLI (quick, build, view, check, inspect, compare, mcp, skill, learn, refs)
-src/refs.ts        key-free reference image fetcher (web image search → /tmp/tideforge-refs/; fetch or curl)
+src/refs.ts        key-free reference fetcher: search → decode → ranked fill → 2K numbered refs.png + --again
+src/contact-sheet.ts  2K labeled 2×2 contact-sheet compositor for reference photos
+src/jpeg.ts        pure-TS JPEG decoder (baseline + progressive, chroma subsampling, EXIF orientation)
+src/png.ts         pure-TS PNG decoder (zlib inflate; filters, Adam7, 1/2/4/8/16-bit, palette, tRNS)
+src/image.ts       image format sniffing + unified JPEG/PNG decode wrapper
 src/mcp.ts         skill catalog/installer, stdio MCP server, API reference
 src/skills-data.ts generated from skills/*/SKILL.md (never edit by hand; run npm run skills:sync)
 src/learn.ts       gated lesson store, eval suite, versioned approve/revert
@@ -232,7 +237,7 @@ npm run skills:sync                         # after editing any skills/<name>/SK
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
 npm run parity -- --gates                   # 15 Node ↔ tiny parity checks + size/speed gates
-git tag v0.1.2 && git push origin v0.1.2    # publishes the 4 binaries + SHA256SUMS release (maintainers)
+git tag v0.1.3 && git push origin v0.1.3    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
 node src/cli.ts quick examples/lantern.ts
@@ -252,5 +257,5 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 - Procedural textures are 10 tileable greyscale patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `checker`) chosen by name and multiplied by the material color; recipes cannot upload arbitrary image files and there are no normal/roughness/occlusion texture maps yet. Realistic output comes from combining textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux and Apple Silicon (Windows and Intel macOS: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
-- Scope for v0.1.2 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
-- The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it).
+- Scope for v0.1.3 is static geometry and materials. Keyframe animation, skeletal rigging/skinning and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
+- The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it). `refs` decodes only JPEG and PNG (pure TS) and skips WebP/AVIF/GIF candidates; its 2K composite is a reference contact sheet, not a game-ready texture.

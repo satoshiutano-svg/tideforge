@@ -9,7 +9,7 @@ description: Tideforge edit and finish workflow: build to a new folder with --ag
 
 The front door `tideforge` skill covers the whole loop in one load: scaffold with `./tideforge new <template> <name> [--quick]` or write the recipe → `./tideforge quick recipes/<name>.ts` → view `out/<name>/views.png` → fix biggest mismatch → realism/detail pass → report.
 
-Reference photos stay part of quality work: 3–6 images, view them, write the `REFERENCE` block (or `assumed: true` offline). Load `tideforge-reference` only when you actually need the full ritual.
+Reference photos stay part of quality work: 4 photos in one labeled 2K `refs.png` sheet, view it, write the `REFERENCE` block (or `assumed: true` offline); rerun `refs --again` if weak. Load `tideforge-reference` only when you actually need the full ritual.
 
 ## Changing an approved asset (never compare against the folder you just wrote)
 

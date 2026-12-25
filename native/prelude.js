@@ -292,6 +292,9 @@
       var lvl = opts && typeof opts.level === "number" ? opts.level : 6;
       return new Uint8Array(N.deflate(toAB(toU8(data)), lvl));
     },
+    inflateSync: function (data) {
+      return new Uint8Array(N.inflate(toAB(toU8(data))));
+    },
   };
 
   // --- base64 / Buffer / Text* ---------------------------------------------

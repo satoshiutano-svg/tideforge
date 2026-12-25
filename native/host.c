@@ -933,6 +933,38 @@ static JSValue js_deflate(JSContext *ctx, JSValueConst this_val, int argc, JSVal
   return res;
 }
 
+static JSValue js_inflate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (argc < 1) return JS_ThrowTypeError(ctx, "inflate: missing data");
+  size_t len = 0;
+  uint8_t *data = JS_GetArrayBuffer(ctx, &len, argv[0]);
+  if (!data) return JS_EXCEPTION;
+  const size_t maxOut = (size_t)512 * 1024 * 1024;
+  size_t cap = len > (maxOut / 4) - 1024 ? maxOut : len * 4 + 1024;
+  if (cap < 1024) cap = 1024;
+  uint8_t *out = NULL;
+  for (;;) {
+    uint8_t *next = (uint8_t *)realloc(out, cap);
+    if (!next) {
+      free(out);
+      return JS_ThrowInternalError(ctx, "inflate: out of memory");
+    }
+    out = next;
+    uLongf outLen = (uLongf)cap;
+    int rc = uncompress(out, &outLen, data, (uLong)len);
+    if (rc == Z_OK) {
+      JSValue res = JS_NewArrayBufferCopy(ctx, out, (size_t)outLen);
+      free(out);
+      return res;
+    }
+    if (rc != Z_BUF_ERROR || cap >= maxOut) {
+      free(out);
+      return JS_ThrowInternalError(ctx, "zlib uncompress failed: %d", rc);
+    }
+    cap = cap > maxOut / 2 ? maxOut : cap * 2;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Child processes (spawn) and stdin lines
 // ---------------------------------------------------------------------------
@@ -1392,6 +1424,7 @@ int main(int argc, char **argv) {
   add_fn(ctx, native, "availableParallelism", js_available_parallelism, 0);
   add_fn(ctx, native, "sha256", js_sha256, 1);
   add_fn(ctx, native, "deflate", js_deflate, 2);
+  add_fn(ctx, native, "inflate", js_inflate, 1);
   add_fn(ctx, native, "utf8Encode", js_utf8_encode, 1);
   add_fn(ctx, native, "utf8Decode", js_utf8_decode, 1);
   add_fn(ctx, native, "utf8ByteLength", js_utf8_byte_length, 1);

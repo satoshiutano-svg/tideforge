@@ -14,7 +14,7 @@ World rules: **Y-up, metres, front +Z, feet on y = 0**.
 ## Fast path (1 skill, ~5 tool calls)
 
 1. **Scaffold or edit** — `./tideforge new` lists templates (`lantern`, `bench`, `crate`, `house`). `./tideforge new crate wooden_chest` writes a realistic, textured, budgeted `recipes/wooden_chest.ts` with palette, camera presets and `// REFERENCE ... assumed: true`; add `--quick` to scaffold + build in one command. Or edit an existing recipe directly.
-2. **Make it the real object** — replace template parts/palette with the object's actual forms, proportions and details. For a real-world object with image tools/network: run `./tideforge refs "<subject>"` (3–6 photos), view them, and write the `// REFERENCE` block at the top of the recipe (full ritual: `tideforge-reference`). Offline or unavailable → keep an `assumed: true` block and continue; do not stall.
+2. **Make it the real object** — replace template parts/palette with the object's actual forms, proportions and details. For a real-world object with image tools/network: run `./tideforge refs "<subject>"` (4 photos in one labeled 2K `refs.png`), view that single sheet, and write the `// REFERENCE` block at the top of the recipe (full ritual: `tideforge-reference`). If the batch is weak, rerun with `--again` for 4 fresh photos. Offline or unavailable → keep an `assumed: true` block and continue; do not stall.
 3. **Build + validate:** `./tideforge quick recipes/<name>.ts` → 3 lines (`ok …`, outputs, `next: …`), writes `out/<name>/<name>.glb` + fast 1024² four-angle `out/<name>/views.png`. On `err TFxxx … | fix: …` apply the **first** fix only and rerun. Warnings do not block.
 4. **Open `out/<name>/views.png` once per pass** and answer the 7 questions below. Fix the **biggest** failed question, rerun `quick`, view once more. Max 3 blockout passes; **always finish with one realism/detail pass** (texture every major surface, secondary forms, seams, trim, fasteners, wear) and rerun `quick`. Need one unclear angle only: `./tideforge view recipes/<name>.ts --camera closeup --size 512 --fast`.
 5. **Report in 4 lines** — what you built · stats from the `ok` line · matches reference + honest gap · next step.
@@ -113,7 +113,7 @@ export default defineAsset({
 
 - Edit an approved asset: `./tideforge quick recipes/<name>.ts --out out/<name>_new --against out/<name>` → exit 1 = regression; fix it, then rebuild to `out/<name>`.
 - Only when asked: `./tideforge build recipes/<name>.ts --format all --preview all --report` · `./tideforge inspect <file>` · `./tideforge compare <old> <new>` · `./tideforge check <recipe>`.
-- `./tideforge skill <name>` prints one skill · `./tideforge skill --install` installs all 8 · `./tideforge mcp` starts the MCP server · `./tideforge learn` manages gated lessons · `./tideforge refs "<subject>"` fetches reference photos.
+- `./tideforge skill <name>` prints one skill · `./tideforge skill --install` installs all 8 · `./tideforge mcp` starts the MCP server · `./tideforge learn` manages gated lessons · `./tideforge refs "<subject>"` fetches a labeled 2K sheet of 4 reference photos (`--again` = fresh batch).
 - Optional helpers: `tideforge-reference`, `tideforge-recipe`, `tideforge-materials`, `tideforge-look`, `tideforge-debug`, `tideforge-workflow`, `tideforge-mcp`.
 
 ## Final report (4 lines)

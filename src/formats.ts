@@ -27,7 +27,7 @@ import {
 } from "./core.ts";
 import { TEXTURE_PNG_BASE64 } from "./texture-data.ts";
 
-export const GENERATOR = "tideforge 0.1.2";
+export const GENERATOR = "tideforge 0.1.3";
 
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;

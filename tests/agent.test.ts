@@ -12,13 +12,20 @@ import { SKILLS, SKILL_NAMES, SKILL_MD, installSkills, skillCatalog, skillInstal
 import { checkRecipe } from "../src/build.ts";
 import { TEMPLATE_NAMES } from "../src/templates.ts";
 import {
+  RefsError,
   defaultRefsRoot,
+  fetchReferenceImages,
   parseSearchPage,
   pickRefResults,
   refCandidateUrls,
   refsOutputDir,
   slugify,
 } from "../src/refs.ts";
+import { decodeImage, detectImageFormat } from "../src/image.ts";
+import { decodeJpeg } from "../src/jpeg.ts";
+import { decodePng } from "../src/png.ts";
+import { composeRefSheet, refSheetLayout } from "../src/contact-sheet.ts";
+import { encodePng } from "../src/render.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "src", "cli.ts");
@@ -160,11 +167,15 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
   assert.match(front, /Silhouette/);
   assert.match(front, /REFERENCE/);
   assert.match(front, /views\.png/);
-  assert.match(SKILLS["tideforge-reference"].content, /3–6/);
-  assert.match(SKILLS["tideforge-reference"].content, /\/tmp\/tideforge-refs/);
-  assert.match(SKILLS["tideforge-reference"].content, /assumed: true/);
-  assert.match(SKILLS["tideforge-reference"].content, /REFERENCE/);
-  assert.match(SKILLS["tideforge-reference"].content, /\.\/tideforge refs/);
+  const refSkill = SKILLS["tideforge-reference"].content;
+  assert.match(refSkill, /4 decodable/);
+  assert.match(refSkill, /refs\.png/);
+  assert.match(refSkill, /2×2/);
+  assert.match(refSkill, /--again/);
+  assert.match(refSkill, /\/tmp\/tideforge-refs/);
+  assert.match(refSkill, /assumed: true/);
+  assert.match(refSkill, /REFERENCE/);
+  assert.match(refSkill, /\.\/tideforge refs/);
   assert.match(SKILLS["tideforge-recipe"].content, /defineAsset/);
   assert.match(SKILLS["tideforge-recipe"].content, /Part breakdown menu/);
   assert.match(SKILLS["tideforge-recipe"].content, /Chair/);
@@ -267,6 +278,13 @@ test("refs: CLI validation, search-page parsing, filtering and output dirs", () 
   const unknown = runCli(["refs", "lantern", "--bogus"]);
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /Unknown option: --bogus/);
+  const againNoQuery = runCli(["refs", "--again"]);
+  assert.equal(againNoQuery.status, 2, againNoQuery.stderr);
+  assert.match(againNoQuery.stderr, /refs needs a search phrase/);
+  const help = runCli(["--help"]);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--again\s+Skip photos already shown here and pull a fresh batch/);
+  assert.match(help.stdout, /Number of photos on the sheet, 1-12 \(default 4\)/);
 
   const state = {
     serpList: {
@@ -312,6 +330,239 @@ test("refs: CLI validation, search-page parsing, filtering and output dirs", () 
   assert.equal(refsOutputDir({ query: "storm lantern" }), path.join(defaultRefsRoot(), "storm_lantern"));
   assert.equal(refsOutputDir({ query: "storm lantern", name: "Lantern 2" }), path.join(defaultRefsRoot(), "lantern_2"));
   assert.equal(refsOutputDir({ query: "x", out: "/tmp/opencode/custom-refs" }), "/tmp/opencode/custom-refs");
+});
+
+// Tiny real fixtures: baseline + progressive JPEG, 2-bit palette+tRNS+filter PNG, Adam7 RGBA PNG.
+const JPEG_ORANGE_B64 =
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDHooor4w/ST//Z";
+const JPEG_BLUE_PROG_B64 =
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wgARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/aAAwDAQACEAMQAAABnhTl/wD/xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAEFAh//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/AX//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/AX//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAY/Ah//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAE/IR//2gAMAwEAAgADAAAAEPP/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/EH//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/EH//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAE/EB//2Q==";
+const PNG_PAL_TRNS_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADAgMAAADJmkZVAAAADFBMVEX/AAAA/wAAAP///wDWAo97AAAABHRSTlP/gEAAfNo07gAAAA5JREFUeNpjkGZ8wlIGAAO7AXvW9q2LAAAAAElFTkSuQmCC";
+const PNG_ADAM7_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAAH6aBZzAAAAOUlEQVR42mNgAALGBUDApAEEJ4CAOQAIWEA8FhEgCIACBpBIBRAw2gABSIRJBAoYuYBAAw3AZZEBAHhwFI0ugHb/AAAAAElFTkSuQmCC";
+
+function b64(s: string): Uint8Array {
+  return new Uint8Array(Buffer.from(s, "base64"));
+}
+
+function solidRgba(w: number, h: number, r: number, g: number, b: number, a = 255): Uint8Array {
+  const out = new Uint8Array(w * h * 4);
+  for (let i = 0; i < out.length; i += 4) {
+    out[i] = r;
+    out[i + 1] = g;
+    out[i + 2] = b;
+    out[i + 3] = a;
+  }
+  return out;
+}
+
+function padded(data: Uint8Array, min = 1500): Uint8Array {
+  const out = new Uint8Array(Math.max(min, data.length));
+  out.set(data);
+  return out;
+}
+
+function fakeWebp(): Uint8Array {
+  const out = new Uint8Array(1500);
+  out.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], 0);
+  return out;
+}
+
+test("refs: pure-TS JPEG/PNG decode, WebP rejection, contact-sheet layout and labels", () => {
+  const orange = decodeJpeg(b64(JPEG_ORANGE_B64));
+  assert.equal(orange.width, 16);
+  assert.equal(orange.height, 16);
+  const oi = (8 * 16 + 8) * 4;
+  assert.ok(Math.abs(orange.rgba[oi] - 200) <= 12 && Math.abs(orange.rgba[oi + 1] - 80) <= 12 && Math.abs(orange.rgba[oi + 2] - 30) <= 12);
+  assert.equal(orange.rgba[oi + 3], 255);
+
+  const blue = decodeJpeg(b64(JPEG_BLUE_PROG_B64));
+  assert.equal(blue.width, 16);
+  const bi = (8 * 16 + 8) * 4;
+  assert.ok(Math.abs(blue.rgba[bi] - 30) <= 12 && Math.abs(blue.rgba[bi + 1] - 80) <= 12 && Math.abs(blue.rgba[bi + 2] - 200) <= 12);
+
+  // PNG round-trip through the encoder (RGBA8), plus palette/tRNS and Adam7 fixtures.
+  const w = 7;
+  const h = 5;
+  const pixels = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      pixels[o] = (x * 31) & 255;
+      pixels[o + 1] = (y * 47) & 255;
+      pixels[o + 2] = (x * 11 + y * 23) & 255;
+      pixels[o + 3] = (x + y) % 3 === 0 ? 128 : 255;
+    }
+  }
+  const decoded = decodeImage(encodePng(w, h, pixels, 6));
+  assert.equal(decoded.format, "png");
+  assert.equal(decoded.ext, "png");
+  assert.equal(decoded.width, w);
+  assert.equal(decoded.height, h);
+  assert.deepEqual([...decoded.rgba], [...pixels]);
+
+  const pal = decodePng(b64(PNG_PAL_TRNS_B64));
+  assert.deepEqual([...pal.rgba], [...Buffer.from("ff0000ff00ff00800000ff40ffff0000ffff00000000ff4000ff0080ff0000ff00ff008000ff00800000ff400000ff40", "hex")]);
+  const adam = decodePng(b64(PNG_ADAM7_B64));
+  const expectedAdam = new Uint8Array(5 * 5 * 4);
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      const v = (x * 40 + y * 10) % 256;
+      const o = (y * 5 + x) * 4;
+      expectedAdam[o] = v;
+      expectedAdam[o + 1] = v;
+      expectedAdam[o + 2] = v;
+      expectedAdam[o + 3] = v;
+    }
+  }
+  assert.deepEqual([...adam.rgba], [...expectedAdam]);
+
+  const webp = fakeWebp();
+  assert.equal(detectImageFormat(webp), "webp");
+  assert.throws(() => decodeImage(webp), /unsupported image format: webp/);
+  assert.throws(() => decodeImage(new Uint8Array(2000)), /unrecognized image format/);
+
+  assert.deepEqual(refSheetLayout(4), { cols: 2, rows: 2 });
+  assert.deepEqual(refSheetLayout(2), { cols: 2, rows: 1 });
+  assert.deepEqual(refSheetLayout(3), { cols: 2, rows: 2 });
+  assert.deepEqual(refSheetLayout(6), { cols: 3, rows: 2 });
+  assert.deepEqual(refSheetLayout(12), { cols: 4, rows: 3 });
+
+  const tiles = [
+    { width: 4, height: 4, rgba: solidRgba(4, 4, 220, 30, 30) },
+    { width: 4, height: 4, rgba: solidRgba(4, 4, 30, 200, 40) },
+    { width: 4, height: 4, rgba: solidRgba(4, 4, 40, 60, 220) },
+    { width: 4, height: 4, rgba: solidRgba(4, 4, 230, 210, 30) },
+  ];
+  const sheet = composeRefSheet(tiles);
+  assert.equal(sheet.width, 2048);
+  assert.equal(sheet.height, 2048);
+  const probe = (x: number, y: number): number[] => {
+    const o = (y * 2048 + x) * 4;
+    return [...sheet.rgba.subarray(o, o + 3)];
+  };
+  assert.deepEqual(probe(512, 512), [220, 30, 30]);
+  assert.deepEqual(probe(1536, 512), [30, 200, 40]);
+  assert.deepEqual(probe(512, 1536), [40, 60, 220]);
+  assert.deepEqual(probe(1536, 1536), [230, 210, 30]);
+  // Top-left badge border sits at inset*2 = 16 px.
+  assert.deepEqual(probe(16, 16), [240, 166, 60]);
+  // Gutter midpoint between tiles stays dark background.
+  assert.deepEqual(probe(1024, 512), [17, 19, 24]);
+});
+
+test("refs: fills rank past WebP/failures/duplicates, writes one 2K sheet, --again pulls fresh batch", async () => {
+  const dir = tempDir("refs-fetch");
+  const originalFetch = globalThis.fetch;
+  try {
+    const jpegOrange = padded(b64(JPEG_ORANGE_B64));
+    const jpegBlue = padded(b64(JPEG_BLUE_PROG_B64));
+    const pngRed = padded(encodePng(16, 16, solidRgba(16, 16, 200, 30, 30), 0));
+    const pngGreen = padded(encodePng(16, 16, solidRgba(16, 16, 30, 200, 80), 0));
+    const freshPngs = [
+      padded(encodePng(16, 16, solidRgba(16, 16, 10, 20, 30), 0)),
+      padded(encodePng(16, 16, solidRgba(16, 16, 40, 50, 60), 0)),
+      padded(encodePng(16, 16, solidRgba(16, 16, 70, 80, 90), 0)),
+      padded(encodePng(16, 16, solidRgba(16, 16, 100, 110, 120), 0)),
+    ];
+    const routes = new Map<string, Uint8Array>([
+      ["https://a.test/webponly.jpg", fakeWebp()],
+      ["https://b.test/preview.jpg", fakeWebp()],
+      ["https://b.test/orig.jpg", jpegOrange],
+      ["https://c.test/dup.png", pngRed],
+      ["https://d.test/dup-copy.png", pngRed],
+      ["https://e.test/prog.jpg", jpegBlue],
+      ["https://f.test/green.png", pngGreen],
+      ["https://g.test/fresh.png", freshPngs[0]],
+      ["https://h.test/fresh.png", freshPngs[1]],
+      ["https://i.test/fresh.png", freshPngs[2]],
+      ["https://j.test/fresh.png", freshPngs[3]],
+    ]);
+    const item = (origUrl: string, title: string, previewUrl?: string) => ({
+      origUrl,
+      origWidth: 800,
+      origHeight: 800,
+      snippet: { title, url: origUrl, domain: "test" },
+      ...(previewUrl
+        ? { viewerData: { preview: [{ url: previewUrl, w: 800, h: 800, fileSizeInBytes: 1000 }] } }
+        : {}),
+    });
+    const items = [
+      item("https://a.test/webponly.jpg", "A webp only"),
+      item("https://b.test/orig.jpg", "B fallback", "https://b.test/preview.jpg"),
+      item("https://c.test/dup.png", "C red"),
+      item("https://d.test/dup-copy.png", "D red copy"),
+      item("https://e.test/prog.jpg", "E blue prog"),
+      item("https://f.test/green.png", "F green"),
+      item("https://g.test/fresh.png", "G fresh"),
+      item("https://h.test/fresh.png", "H fresh"),
+      item("https://i.test/fresh.png", "I fresh"),
+      item("https://j.test/fresh.png", "J fresh"),
+    ];
+    const encoded = JSON.stringify({ serpList: { items } }).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const html = `<html><div data-state="${encoded}"></div></html>`;
+    const log: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      log.push(url);
+      if (url.includes("/images/search")) {
+        return new Response(html, { status: 200, headers: { "content-type": "text/html" } });
+      }
+      const data = routes.get(url);
+      if (!data) return new Response("missing", { status: 404 });
+      return new Response(data, { status: 200, headers: { "content-type": "image/png" } });
+    }) as typeof fetch;
+
+    const first = await fetchReferenceImages({ query: "test subject", out: dir });
+    assert.equal(first.count, 4);
+    assert.equal(first.requested, 4);
+    assert.deepEqual(first.files, ["ref1.jpg", "ref2.png", "ref3.jpg", "ref4.png"]);
+    assert.equal(first.sheet, path.join(dir, "refs.png"));
+    const sheetBytes = fs.readFileSync(first.sheet);
+    assert.deepEqual([...sheetBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.equal(sheetBytes.readUInt32BE(16), 2048);
+    assert.equal(sheetBytes.readUInt32BE(20), 2048);
+    const sources = fs.readFileSync(path.join(dir, "sources.txt"), "utf8");
+    for (const title of ["B fallback", "C red", "E blue prog", "F green"]) assert.ok(sources.includes(title), `missing ${title} in sources`);
+    for (const title of ["A webp only", "D red copy", "G fresh"]) assert.ok(!sources.includes(title), `unexpected ${title} in sources`);
+    assert.equal(fs.readFileSync(path.join(dir, "ref1.jpg")).subarray(0, 3).toString("hex"), "ffd8ff");
+    assert.equal(fs.readFileSync(path.join(dir, "ref2.png")).subarray(0, 4).toString("hex"), "89504e47");
+    assert.ok(log.includes("https://b.test/preview.jpg") && log.includes("https://b.test/orig.jpg"), "WebP preview must fall back to JPEG original");
+    assert.ok(log.includes("https://a.test/webponly.jpg"));
+    assert.ok(!log.some((u) => u.includes("fresh.png")), "next ranked batch must not be touched on the first run");
+    const seen = JSON.parse(fs.readFileSync(path.join(dir, ".seen.json"), "utf8"));
+    assert.equal(seen.items.length, 6);
+
+    log.length = 0;
+    const second = await fetchReferenceImages({ query: "test subject", out: dir, again: true });
+    assert.equal(second.count, 4);
+    assert.deepEqual(second.files, ["ref1.png", "ref2.png", "ref3.png", "ref4.png"]);
+    const sources2 = fs.readFileSync(path.join(dir, "sources.txt"), "utf8");
+    for (const title of ["G fresh", "H fresh", "I fresh", "J fresh"]) assert.ok(sources2.includes(title), `missing ${title} in fresh sources`);
+    for (const title of ["B fallback", "F green"]) assert.ok(!sources2.includes(title), `stale ${title} in fresh sources`);
+    const imageCalls = log.filter((u: string) => !u.includes("/images/search")).sort();
+    assert.deepEqual(imageCalls, [
+      "https://g.test/fresh.png",
+      "https://h.test/fresh.png",
+      "https://i.test/fresh.png",
+      "https://j.test/fresh.png",
+    ]);
+    assert.equal(log.filter((u: string) => u.includes("/images/search")).length, 1);
+
+    log.length = 0;
+    await assert.rejects(
+      () => fetchReferenceImages({ query: "test subject", out: dir, again: true }),
+      (err: unknown) => err instanceof RefsError && err.kind === "exhausted",
+    );
+    assert.deepEqual(log.filter((u: string) => !u.includes("/images/search")), []);
+    assert.ok(fs.existsSync(path.join(dir, "refs.png")), "exhausted --again must keep the previous sheet");
+    const seen2 = JSON.parse(fs.readFileSync(path.join(dir, ".seen.json"), "utf8"));
+    assert.equal(seen2.items.length, 10);
+  } finally {
+    globalThis.fetch = originalFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI skill: list, print one, install via --home, unknown exits 2", () => {
@@ -519,7 +770,7 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
     assert.equal(lines.length, 7, "notification must not produce a response");
     assert.equal(lines[0].id, 1);
     assert.equal(lines[0].result.serverInfo.name, "tideforge");
-    assert.equal(lines[0].result.serverInfo.version, "0.1.2");
+    assert.equal(lines[0].result.serverInfo.version, "0.1.3");
     const toolNames = lines[1].result.tools.map((t: any) => t.name);
     assert.ok(toolNames.includes("tideforge_new"));
     assert.ok(toolNames.includes("tideforge_build"));
@@ -578,7 +829,7 @@ test("MCP tideforge_skill lists 8 skills, returns one skill's markdown and rejec
 test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare", () => {
   const v = runCli(["--version"]);
   assert.equal(v.status, 0);
-  assert.match(v.stdout.trim(), /^tideforge 0\.1\.2$/);
+  assert.match(v.stdout.trim(), /^tideforge 0\.1\.3$/);
 
   const bad = runCli(["frobnicate"]);
   assert.equal(bad.status, 2);

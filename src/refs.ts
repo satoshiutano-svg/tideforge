@@ -1,22 +1,25 @@
 // Key-free web reference image fetcher: top image results from across the web.
 // Uses global fetch in Node and system curl in the tiny binary (whose host has no HTTP stack).
+// Default pulls 4 decodable JPEG/PNG photos and combines them into one labeled 2048x2048
+// contact sheet (`refs.png`), keeping individual files + sources.txt. `--again` skips
+// results already shown in the folder so a weak batch can be replaced with fresh photos.
 
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
+import { composeRefSheet, REF_SHEET_SIZE } from "./contact-sheet.ts";
+import { decodeImage, type DecodedInputImage } from "./image.ts";
+import { encodePng } from "./render.ts";
 
 const UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
-const EXT_BY_TYPE: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/avif": "avif",
-};
+export const DEFAULT_REF_N = 4;
+const MAX_RANKED_RESULTS = 64;
+const SEEN_FILE = ".seen.json";
+const MAX_SEEN = 2000;
 
 export interface RefPreview {
   url?: string;
@@ -44,14 +47,22 @@ export interface RefFetchOptions {
   name?: string;
   n?: number;
   out?: string;
+  /** Skip results already shown in this output folder and pull the next ranked batch. */
+  again?: boolean;
 }
 
 export interface RefFetchResult {
   outDir: string;
+  /** Individual downloaded photos: ref1.jpg, ref2.png, ... */
   files: string[];
+  /** Path to the single numbered 2K contact sheet (refs.png). */
+  sheet: string;
+  /** Number of photos placed on the sheet (<= requested n). */
+  count: number;
+  requested: number;
 }
 
-export type RefsErrorKind = "search" | "empty" | "download";
+export type RefsErrorKind = "search" | "empty" | "download" | "exhausted";
 
 export class RefsError extends Error {
   readonly kind: RefsErrorKind;
@@ -67,9 +78,27 @@ interface HttpResponse {
   bytes: Uint8Array;
 }
 
-interface PreviewChoice {
+interface SeenState {
+  items: string[];
+  urls: string[];
+  hashes: string[];
+}
+
+interface AcceptedPhoto {
+  item: RefItem;
+  url: string;
   bytes: Uint8Array;
+  decoded: DecodedInputImage;
   ext: string;
+  hash: string;
+}
+
+interface ItemAttempt {
+  ok: boolean;
+  item: RefItem;
+  tried: string[];
+  candidate?: AcceptedPhoto;
+  error?: string;
 }
 
 export function slugify(text: string): string {
@@ -131,6 +160,10 @@ function resultSize(item: RefItem): { w: number; h: number } {
   return { w, h };
 }
 
+function refItemKey(item: RefItem): string {
+  return String(item.origUrl || item.docid || item.id || item.image || "").trim();
+}
+
 /** Keep top results, skipping banners/panoramas and duplicates. */
 export function pickRefResults(items: readonly RefItem[], n: number): RefItem[] {
   const picked: RefItem[] = [];
@@ -139,7 +172,7 @@ export function pickRefResults(items: readonly RefItem[], n: number): RefItem[] 
     if (!item || (!item.image && !item.origUrl)) continue;
     const { w, h } = resultSize(item);
     if (w && h && (w / h < 0.35 || w / h > 2.8)) continue;
-    const key = item.origUrl || item.docid || item.id || item.image;
+    const key = refItemKey(item);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     picked.push(item);
@@ -314,14 +347,11 @@ async function searchWeb(query: string, workDir: string): Promise<RefItem[]> {
   throw new Error("no image results on the page");
 }
 
-async function downloadImage(url: string, workDir: string): Promise<PreviewChoice> {
+async function downloadImage(url: string, workDir: string): Promise<Uint8Array> {
   const res = await httpRequest(url, { Referer: "https://yandex.com/" }, 8000, workDir);
   if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
-  if (!res.contentType.startsWith("image/") || res.contentType === "image/svg+xml") {
-    throw new Error(`not a bitmap image (${res.contentType || "unknown type"})`);
-  }
   if (res.bytes.length < 1024) throw new Error(`file too small (${res.bytes.length} B)`);
-  return { bytes: res.bytes, ext: EXT_BY_TYPE[res.contentType] || "jpg" };
+  return res.bytes;
 }
 
 function makeWorkDir(outDir: string): string {
@@ -343,11 +373,62 @@ function sourceHost(item: RefItem, downloadedUrl: string): string {
   return "unknown";
 }
 
+function readSeen(outDir: string): SeenState {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(outDir, SEEN_FILE), "utf8")) as Partial<SeenState>;
+    const list = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    return { items: list(raw.items), urls: list(raw.urls), hashes: list(raw.hashes) };
+  } catch {
+    return { items: [], urls: [], hashes: [] };
+  }
+}
+
+function writeSeen(outDir: string, seen: SeenState): void {
+  const cap = (a: string[]): string[] => [...new Set(a)].slice(-MAX_SEEN);
+  fs.writeFileSync(
+    path.join(outDir, SEEN_FILE),
+    JSON.stringify({ items: cap(seen.items), urls: cap(seen.urls), hashes: cap(seen.hashes) }) + "\n",
+  );
+}
+
+async function downloadAndDecodeItem(
+  item: RefItem,
+  workDir: string,
+  skipUrls?: ReadonlySet<string>,
+): Promise<ItemAttempt> {
+  const tried: string[] = [];
+  let lastError = "no candidate URLs";
+  for (const url of refCandidateUrls(item)) {
+    if (skipUrls && skipUrls.has(url)) {
+      lastError = "candidate URL was already tried in an earlier batch";
+      continue;
+    }
+    tried.push(url);
+    try {
+      const bytes = await downloadImage(url, workDir);
+      const decoded = decodeImage(bytes);
+      const hash = createHash("sha256").update(decoded.rgba).digest("hex");
+      return {
+        ok: true,
+        item,
+        tried,
+        candidate: { item, url, bytes, decoded, ext: decoded.ext, hash },
+      };
+    } catch (err) {
+      // Unsupported (WebP/AVIF/GIF) or broken candidates fall through to the next URL.
+      lastError = (err as Error).message;
+    }
+  }
+  return { ok: false, item, tried, error: lastError };
+}
+
 export async function fetchReferenceImages(opts: RefFetchOptions): Promise<RefFetchResult> {
   const query = opts.query.trim();
   if (!query) throw new RefsError("empty", "missing subject");
-  const n = opts.n ?? 6;
+  const n = opts.n ?? DEFAULT_REF_N;
   if (!Number.isInteger(n) || n < 1 || n > 12) throw new Error(`--n must be an integer 1..12, got ${n}`);
+  const again = opts.again === true;
   const outDir = refsOutputDir({ query, name: opts.name, out: opts.out });
   fs.mkdirSync(outDir, { recursive: true });
   const workDir = makeWorkDir(outDir);
@@ -358,32 +439,65 @@ export async function fetchReferenceImages(opts: RefFetchOptions): Promise<RefFe
     } catch (err) {
       throw new RefsError("search", `could not search the web for "${query}": ${(err as Error).message}`);
     }
-    const picked = pickRefResults(results, n);
-    if (picked.length === 0) throw new RefsError("empty", `no image results for "${query}"`);
+    const ranked = pickRefResults(results, MAX_RANKED_RESULTS);
+    if (ranked.length === 0) throw new RefsError("empty", `no image results for "${query}"`);
 
-    const downloads = await Promise.all(
-      picked.map(async (item) => {
-        for (const url of refCandidateUrls(item)) {
-          try {
-            const img = await downloadImage(url, workDir);
-            return { item, url, ...img };
-          } catch {
-            // Try the next candidate URL (preview → original → tiny search thumb).
-          }
-        }
-        return null;
-      }),
-    );
-    const ok = downloads.filter((d): d is { item: RefItem; url: string; bytes: Uint8Array; ext: string } => d !== null);
-    if (ok.length === 0) throw new RefsError("download", `found ${picked.length} results but every download failed`);
-
-    for (const old of fs.readdirSync(outDir)) {
-      if (/^ref\d+\.(jpe?g|png|webp|gif|avif)$/i.test(old)) safeRm(path.join(outDir, old));
+    const seen = readSeen(outDir);
+    const seenItems = new Set(seen.items);
+    const seenUrls = new Set(seen.urls);
+    const seenHashes = new Set(seen.hashes);
+    const pool = again ? ranked.filter((it) => !seenItems.has(refItemKey(it))) : ranked;
+    if (pool.length === 0) {
+      throw new RefsError(
+        "exhausted",
+        `no fresh image results left for "${query}" (${ranked.length} ranked results already shown)`,
+      );
     }
 
+    const accepted: AcceptedPhoto[] = [];
+    const acceptedHashes = new Set<string>();
+    const commitKeys: string[] = [];
+    const commitUrls: string[] = [];
+    const commitHashes: string[] = [];
+    let cursor = 0;
+    while (cursor < pool.length && accepted.length < n) {
+      const need = n - accepted.length;
+      const batch = pool.slice(cursor, cursor + need);
+      cursor += batch.length;
+      const attempts = await Promise.all(
+        batch.map((item) => downloadAndDecodeItem(item, workDir, again ? seenUrls : undefined)),
+      );
+      for (const at of attempts) {
+        if (accepted.length >= n) break;
+        commitKeys.push(refItemKey(at.item));
+        for (const u of at.tried) commitUrls.push(u);
+        if (!at.ok || !at.candidate) continue;
+        const hash = at.candidate.hash;
+        commitHashes.push(hash);
+        if (acceptedHashes.has(hash) || (again && seenHashes.has(hash))) continue; // same pixels
+        acceptedHashes.add(hash);
+        accepted.push(at.candidate);
+      }
+    }
+    if (accepted.length === 0) {
+      throw new RefsError(
+        "download",
+        `found ${pool.length} results but no decodable JPEG/PNG images downloaded`,
+      );
+    }
+
+    // Replace previous outputs only after a new batch is safely in memory.
+    for (const old of fs.readdirSync(outDir)) {
+      if (/^ref\d+\.(jpe?g|png|webp|gif|avif)$/i.test(old) || old === "refs.png") {
+        safeRm(path.join(outDir, old));
+      }
+    }
+
+    const sheet = composeRefSheet(accepted.map((a) => a.decoded), REF_SHEET_SIZE);
+    const sheetPng = encodePng(sheet.width, sheet.height, sheet.rgba, 3);
     const lines: string[] = [];
     const files: string[] = [];
-    for (const [i, item] of ok.entries()) {
+    for (const [i, item] of accepted.entries()) {
       const file = `ref${i + 1}.${item.ext}`;
       const title = String(item.item.snippet?.title || item.item.alt || "untitled").replace(/\s+/g, " ").trim() || "untitled";
       const page = String(item.item.snippet?.url || item.item.origUrl || item.url).replace(/\s+/g, " ").trim();
@@ -393,8 +507,15 @@ export async function fetchReferenceImages(opts: RefFetchOptions): Promise<RefFe
       lines.push(`  site: ${sourceHost(item.item, item.url)}`);
       lines.push(`  page: ${page}`);
     }
+    const sheetPath = path.join(outDir, "refs.png");
+    fs.writeFileSync(sheetPath, sheetPng);
     fs.writeFileSync(path.join(outDir, "sources.txt"), lines.join("\n") + "\n");
-    return { outDir, files };
+    writeSeen(outDir, {
+      items: [...seen.items, ...commitKeys],
+      urls: [...seen.urls, ...commitUrls],
+      hashes: [...seen.hashes, ...commitHashes],
+    });
+    return { outDir, files, sheet: sheetPath, count: accepted.length, requested: n };
   } finally {
     safeRmDir(workDir);
   }
