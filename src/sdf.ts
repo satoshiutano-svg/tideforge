@@ -316,7 +316,7 @@ export function sdfTransform(fn: Sdf, transform: TransformInput): Sdf {
   if (!s.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) > 1e-12)) {
     throw new Error("sdfTransform scale must be non-zero finite numbers");
   }
-  const m = composeMatrix({ rot: transform.rot ?? [0, 0, 0] });
+  const m = composeMatrix({ rot: transform.rot ?? [0, 0, 0], quat: transform.quat });
   const px = assertVec3(p, "sdfTransform pos");
   const minS = Math.min(Math.abs(s[0]), Math.abs(s[1]), Math.abs(s[2]));
   return (x, y, z) => {

@@ -1,38 +1,95 @@
-// Phase 2 organic character layer: SDF-sculpted humanoid base (head, body,
-// hands, feet) and garment generators (body-offset cloth shells with folds,
-// lofted elliptical tubes, draped panels, collars). Pure code + deterministic.
-// Character stands at the origin, metres, +Y up, facing +Z.
+// Character layer: SDF-sculpted humanoid (head, body, hands, feet), FK/IK
+// posing, garment generators (body-offset cloth shells with folds, lofted
+// elliptical tubes, draped panels, collars) and body-region masks for cloth.
+// Pure code + deterministic. Character stands at the origin, metres, +Y up,
+// facing +Z. Canonical height 1.80 m; R side = +X, L side = -X.
 
 import type { Geometry } from "./geometry.ts";
-import { ensureGeometryUv, mergeGeometries, smoothNormals, transformGeometry } from "./geometry.ts";
+import { ensureGeometryUv, mergeGeometries, smoothNormals, sphere, transformGeometry } from "./geometry.ts";
 import { buildGeometry } from "./mesh-ops.ts";
 import { mirrorGeometry, solidifyGeometry } from "./mesh-ops.ts";
-import { TAU, type Vec3 } from "./core.ts";
 import {
-  type Sdf,
-  sdCapsule,
-  sdEllipsoid,
-  sdfMesh,
-  sdfSmoothIntersect,
-  sdfSmoothSubtract,
-  sdfSmoothUnion,
-  sdSphere,
+  TAU, type Quat, type Vec3,
+  add, cross, dot, length, normalize, normalizeQuat, quatFromEulerXYZ, quatMultiply, scale, sub,
+} from "./core.ts";
+import {
+  type Sdf, sdBox, sdCapsule, sdEllipsoid, sdfMesh, sdfSmoothIntersect, sdfSmoothSubtract,
+  sdfSmoothUnion, sdSphere, sdfTransform,
 } from "./sdf.ts";
 
+const IDENTITY_Q: Quat = [0, 0, 0, 1];
+
 // ---------------------------------------------------------------------------
-// Landmarks
+// Posing: FK + analytic two-bone arm IK
 // ---------------------------------------------------------------------------
+
+export interface HandTarget {
+  /** Wrist target position in pre-ground canonical world space (metres). */
+  wrist: Vec3;
+  /** Direction hint pointing toward where the elbow should drift (world vector). */
+  pole?: Vec3;
+  /** Extra wrist rotation relative to the forearm (Euler XYZ radians). */
+  wristEuler?: Vec3;
+}
+
+/**
+ * Joint pose driving the SDF humanoid. All rotations are Euler XYZ radians
+ * relative to the parent: arms/legs hang along -Y in their local frames, +Z is
+ * forward, +X is the character's right. Arms use either FK (shoulder/elbow/wrist
+ * Euler) or analytic two-bone IK (handR/handL wrist targets).
+ */
+export interface HumanoidPose {
+  /** Torso rotation around the waist pivot [0, 1.06, 0.002]; +X = lean forward. */
+  torso?: Vec3;
+  /** Head rotation relative to the torso around the neck pivot; +X = nod down. */
+  head?: Vec3;
+  /** Arm FK relative to the torso (defaults to the A-pose: shoulder [0,0,±armAngle]). */
+  shoulderR?: Vec3; elbowR?: Vec3; wristR?: Vec3;
+  shoulderL?: Vec3; elbowL?: Vec3; wristL?: Vec3;
+  /** Arm IK wrist targets in pre-ground space (override shoulder/elbow FK for that arm). */
+  handR?: HandTarget; handL?: HandTarget;
+  /** Leg FK: hip relative to pelvis, knee relative to thigh (+X bends back), ankle relative to shin. */
+  hipR?: Vec3; kneeR?: Vec3; ankleR?: Vec3;
+  hipL?: Vec3; kneeL?: Vec3; ankleL?: Vec3;
+  /** Root translation after grounding: [x, y, z] metres (y adds to the grounded height). */
+  root?: Vec3;
+}
 
 export interface HumanoidLandmarkOptions {
   /** Standing height in metres (default 1.80). */
   height?: number;
   /** A-pose arm angle from straight down in radians (default 0.72 ≈ 41°; 0 = arms down, π/2 = T-pose). */
   armAngle?: number;
+  /** Optional dynamic pose (arms/legs/torso/head). */
+  pose?: HumanoidPose;
+}
+
+/** Rigid frame: maps local coordinates to posed world space (p' = pos + quat * p). */
+export interface PoseFrame {
+  pos: Vec3;
+  quat: Quat;
+}
+
+export interface HumanoidFrames {
+  /** Canonical-space geometry -> posed world (torso rotation about the waist). */
+  torso: PoseFrame;
+  /** Canonical-space geometry -> posed world (torso + head rotation about the neck). */
+  head: PoseFrame;
+  /** Wrist-local frames for the hands (origin at the wrist, fingers -Y). */
+  handR: PoseFrame; handL: PoseFrame;
+  /** Boot/feet frames (local coordinates: ground y=0 under the ankle, toes +Z). */
+  footR: PoseFrame; footL: PoseFrame;
+  /** Canonical thigh-space -> posed world (for cargo pockets and leg attachments). */
+  thighR: PoseFrame; thighL: PoseFrame;
+  /** Canonical knee-space -> posed world (for knee pads; front +Z). */
+  kneeR: PoseFrame; kneeL: PoseFrame;
 }
 
 export interface HumanoidLandmarks {
   height: number;
   armAngle: number;
+  /** True when a pose overrides the default A-pose. */
+  posed: boolean;
   /** Head centre. */
   head: Vec3;
   headTop: number;
@@ -52,7 +109,25 @@ export interface HumanoidLandmarks {
   kneeR: Vec3;
   ankleL: Vec3;
   ankleR: Vec3;
+  /** Attachment frames for garments and gear. */
+  frames: HumanoidFrames;
 }
+
+const POSE_WAIST: Vec3 = [0, 1.12, 0.004];
+const POSE_NECK: Vec3 = [0, 1.565, -0.004];
+const HEAD_CENTER_CANON: Vec3 = [0, 1.705, 0.006];
+const HEAD_TOP_CANON: Vec3 = [0, 1.822, 0.006];
+const UPPER_ARM_LEN = 0.30;
+const FOREARM_LEN = 0.27;
+const ANKLE_HEIGHT = 0.105;
+// Canonical rest skeleton landmarks (right side); the left side mirrors x.
+const HIP_CANON: Vec3 = [0.092, 0.895, 0];
+const KNEE_CANON: Vec3 = [0.102, 0.505, 0.012];
+const ANKLE_CANON: Vec3 = [0.1, 0.105, -0.005];
+const THIGH_LEN = Math.hypot(KNEE_CANON[0] - HIP_CANON[0], KNEE_CANON[1] - HIP_CANON[1], KNEE_CANON[2] - HIP_CANON[2]);
+const SHIN_LEN = Math.hypot(ANKLE_CANON[0] - KNEE_CANON[0], ANKLE_CANON[1] - KNEE_CANON[1], ANKLE_CANON[2] - KNEE_CANON[2]);
+/** Knee pad origin sits this far in front (+Z) of the knee joint in rest space. */
+const KNEE_PAD_OFFSET: Vec3 = [0, 0, 0.083];
 
 function assertHeight(v: number | undefined): number {
   const h = v ?? 1.8;
@@ -70,36 +145,308 @@ function assertArmAngle(v: number | undefined): number {
   return a;
 }
 
-/** Skeleton joint positions for the canonical Tideforge humanoid proportions. */
-export function humanoidLandmarks(opts: HumanoidLandmarkOptions = {}): HumanoidLandmarks {
+function poseVec3(v: unknown, name: string, fallback: Vec3): Vec3 {
+  if (v === undefined) return fallback;
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === "number" && Number.isFinite(n))) {
+    throw new Error(`humanoid pose: ${name} must be three finite numbers [x, y, z]`);
+  }
+  return [v[0], v[1], v[2]];
+}
+
+function assertPose(pose: HumanoidPose | undefined): HumanoidPose {
+  if (pose === undefined) return {};
+  if (!pose || typeof pose !== "object" || Array.isArray(pose)) throw new Error("humanoid pose: must be an object");
+  for (const key of ["torso", "head", "shoulderR", "elbowR", "wristR", "shoulderL", "elbowL", "wristL", "hipR", "kneeR", "ankleR", "hipL", "kneeL", "ankleL", "root"] as const) {
+    poseVec3((pose as Record<string, unknown>)[key], key, [0, 0, 0]);
+  }
+  for (const key of ["handR", "handL"] as const) {
+    const t = pose[key];
+    if (t === undefined) continue;
+    if (!t || typeof t !== "object") throw new Error(`humanoid pose: ${key} must be { wrist, pole?, wristEuler? }`);
+    poseVec3(t.wrist, `${key}.wrist`, [0, 0, 0]);
+    poseVec3(t.pole, `${key}.pole`, [0, 0, 0]);
+    poseVec3(t.wristEuler, `${key}.wristEuler`, [0, 0, 0]);
+  }
+  return pose;
+}
+
+function qRot(q: Quat, v: Vec3): Vec3 {
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const tx = 2 * (y * v[2] - z * v[1]);
+  const ty = 2 * (z * v[0] - x * v[2]);
+  const tz = 2 * (x * v[1] - y * v[0]);
+  return [
+    v[0] + w * tx + (y * tz - z * ty),
+    v[1] + w * ty + (z * tx - x * tz),
+    v[2] + w * tz + (x * ty - y * tx),
+  ];
+}
+
+function frameMul(a: PoseFrame, b: PoseFrame): PoseFrame {
+  return { pos: add(a.pos, qRot(a.quat, b.pos)), quat: normalizeQuat(quatMultiply(a.quat, b.quat)) };
+}
+
+function frameAboutPivot(pivot: Vec3, q: Quat): PoseFrame {
+  return { pos: sub(pivot, qRot(q, pivot)), quat: q };
+}
+
+/** Apply a pose frame to a point (p' = pos + quat * p). */
+export function applyPoseFrame(frame: PoseFrame, p: Vec3): Vec3 {
+  return add(frame.pos, qRot(frame.quat, p));
+}
+
+/** Quaternion from orthonormal basis vectors (columns: local X, Y, Z in world). */
+export function quatFromBasis(x: Vec3, y: Vec3, z: Vec3): Quat {
+  const m00 = x[0], m10 = x[1], m20 = x[2];
+  const m01 = y[0], m11 = y[1], m21 = y[2];
+  const m02 = z[0], m12 = z[1], m22 = z[2];
+  const trace = m00 + m11 + m22;
+  let qx: number, qy: number, qz: number, qw: number;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    qw = 0.25 * s; qx = (m21 - m12) / s; qy = (m02 - m20) / s; qz = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    qw = (m21 - m12) / s; qx = 0.25 * s; qy = (m01 + m10) / s; qz = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    qw = (m02 - m20) / s; qx = (m01 + m10) / s; qy = 0.25 * s; qz = (m12 + m21) / s;
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    qw = (m10 - m01) / s; qx = (m02 + m20) / s; qy = (m12 + m21) / s; qz = 0.25 * s;
+  }
+  return normalizeQuat([qx, qy, qz, qw]);
+}
+
+/** Quaternion rotating unit vector `from` onto unit vector `to` (shortest arc). */
+export function quatFromTo(from: Vec3, to: Vec3): Quat {
+  const a = normalize(from), b = normalize(to);
+  const d = dot(a, b);
+  if (d > 0.999999) return [0, 0, 0, 1];
+  if (d < -0.999999) {
+    let axis = cross(a, [1, 0, 0]);
+    if (length(axis) < 1e-6) axis = cross(a, [0, 1, 0]);
+    return normalizeQuat([...normalize(axis), 0]);
+  }
+  const c = cross(a, b);
+  return normalizeQuat([c[0], c[1], c[2], 1 + d]);
+}
+
+/** Quaternion for an axis-angle rotation (axis need not be unit). */
+export function quatAxisAngle(axis: Vec3, angle: number): Quat {
+  const n = normalize(axis);
+  const s = Math.sin(angle / 2);
+  return normalizeQuat([n[0] * s, n[1] * s, n[2] * s, Math.cos(angle / 2)]);
+}
+
+function conjQuat(q: Quat): Quat {
+  return [-q[0], -q[1], -q[2], q[3]];
+}
+
+/** Normalized linear blend between two unit quaternions (shortest arc). */
+function nlerpQuat(a: Quat, b: Quat, t: number): Quat {
+  const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  const s = d < 0 ? -t : t;
+  return normalizeQuat([a[0] * (1 - s) + b[0] * s, a[1] * (1 - s) + b[1] * s, a[2] * (1 - s) + b[2] * s, a[3] * (1 - s) + b[3] * s]);
+}
+
+function sideVec(v: Vec3, side: 1 | -1): Vec3 {
+  return side === 1 ? v : [-v[0], v[1], v[2]];
+}
+
+interface ArmSolve {
+  shoulder: Vec3; elbow: Vec3; wrist: Vec3;
+  upperQ: Quat; foreQ: Quat; handQ: Quat;
+  handFrame: PoseFrame;
+}
+
+function solveArm(side: 1 | -1, torsoRel: PoseFrame, armAngle: number, pose: HumanoidPose): ArmSolve {
+  const shoulder = applyPoseFrame(torsoRel, [side * 0.205, 1.462, 0]);
+  const target = side === 1 ? pose.handR : pose.handL;
+  let elbow: Vec3, wrist: Vec3, upperQ: Quat, foreQ: Quat, handQ: Quat;
+  if (target) {
+    const toT = sub(target.wrist, shoulder);
+    let dist = length(toT);
+    if (dist < 1e-6) { dist = 1e-6; }
+    const u = scale(toT, 1 / dist);
+    const dClamped = Math.min(UPPER_ARM_LEN + FOREARM_LEN - 0.002, Math.max(Math.abs(UPPER_ARM_LEN - FOREARM_LEN) + 0.002, dist));
+    wrist = add(shoulder, scale(u, dClamped));
+    const along = (UPPER_ARM_LEN * UPPER_ARM_LEN - FOREARM_LEN * FOREARM_LEN + dClamped * dClamped) / (2 * dClamped);
+    const h = Math.sqrt(Math.max(0, UPPER_ARM_LEN * UPPER_ARM_LEN - along * along));
+    const pole = target.pole ?? [side * 0.45, -1, -0.35];
+    let pdir = sub(pole, scale(u, dot(pole, u)));
+    if (length(pdir) < 1e-6) pdir = sub([side * 0.2, -1, -0.2], scale(u, dot([side * 0.2, -1, -0.2], u)));
+    if (length(pdir) < 1e-6) pdir = [side, 0, 0];
+    elbow = add(add(shoulder, scale(u, along)), scale(normalize(pdir), h));
+    const dir1 = normalize(sub(elbow, shoulder));
+    const dir2 = normalize(sub(wrist, elbow));
+    // Hinge axis from the bend plane; falls back to the torso X axis when straight.
+    let lx = cross(dir2, dir1);
+    if (length(lx) < 1e-4) lx = qRot(torsoRel.quat, [1, 0, 0]);
+    lx = normalize(lx);
+    const ly1 = scale(dir1, -1);
+    const lz1 = normalize(cross(lx, ly1));
+    lx = normalize(cross(ly1, lz1));
+    upperQ = quatFromBasis(lx, ly1, lz1);
+    const ly2 = scale(dir2, -1);
+    const lz2 = normalize(cross(lx, ly2));
+    const lx2 = normalize(cross(ly2, lz2));
+    foreQ = quatFromBasis(lx2, ly2, lz2);
+    handQ = normalizeQuat(quatMultiply(foreQ, quatFromEulerXYZ(target.wristEuler ?? [0, 0, 0])));
+  } else {
+    const shE = side === 1 ? (pose.shoulderR ?? [0, 0, armAngle]) : (pose.shoulderL ?? [0, 0, -armAngle]);
+    const elE = side === 1 ? (pose.elbowR ?? [0, 0, 0]) : (pose.elbowL ?? [0, 0, 0]);
+    const wrE = side === 1 ? (pose.wristR ?? [0, 0, 0]) : (pose.wristL ?? [0, 0, 0]);
+    upperQ = normalizeQuat(quatMultiply(torsoRel.quat, quatFromEulerXYZ(shE)));
+    elbow = add(shoulder, qRot(upperQ, [0, -UPPER_ARM_LEN, 0]));
+    foreQ = normalizeQuat(quatMultiply(upperQ, quatFromEulerXYZ(elE)));
+    wrist = add(elbow, qRot(foreQ, [0, -FOREARM_LEN, 0]));
+    handQ = normalizeQuat(quatMultiply(foreQ, quatFromEulerXYZ(wrE)));
+  }
+  return { shoulder, elbow, wrist, upperQ, foreQ, handQ, handFrame: { pos: wrist, quat: handQ } };
+}
+
+interface LegSolve {
+  hip: Vec3; knee: Vec3; ankle: Vec3;
+  thighQ: Quat; shinQ: Quat; footQ: Quat;
+  footFrame: PoseFrame; thighFrame: PoseFrame; kneeFrame: PoseFrame;
+}
+
+function solveLeg(side: 1 | -1, pose: HumanoidPose): LegSolve {
+  const hipCanon = sideVec(HIP_CANON, side);
+  const kneeCanon = sideVec(KNEE_CANON, side);
+  const ankleCanon = sideVec(ANKLE_CANON, side);
+  // Rest orientations of the thigh/shin so zero pose reproduces the canonical landmarks.
+  const restThigh = quatFromTo([0, -1, 0], normalize(sub(kneeCanon, hipCanon)));
+  const restShinWorld = quatFromTo([0, -1, 0], normalize(sub(ankleCanon, kneeCanon)));
+  const restShinRel = normalizeQuat(quatMultiply(conjQuat(restThigh), restShinWorld));
+  const restFootRel = conjQuat(restShinWorld);
+  const hipE = poseVec3(side === 1 ? pose.hipR : pose.hipL, side === 1 ? "hipR" : "hipL", [0, 0, 0]);
+  const kneeE = poseVec3(side === 1 ? pose.kneeR : pose.kneeL, side === 1 ? "kneeR" : "kneeL", [0, 0, 0]);
+  const ankleE = poseVec3(side === 1 ? pose.ankleR : pose.ankleL, side === 1 ? "ankleR" : "ankleL", [0, 0, 0]);
+  const hip = hipCanon;
+  const thighQ = normalizeQuat(quatMultiply(restThigh, quatFromEulerXYZ(hipE)));
+  const knee = add(hip, qRot(thighQ, [0, -THIGH_LEN, 0]));
+  const shinQ = normalizeQuat(quatMultiply(thighQ, quatMultiply(restShinRel, quatFromEulerXYZ(kneeE))));
+  const ankle = add(knee, qRot(shinQ, [0, -SHIN_LEN, 0]));
+  const footQ = normalizeQuat(quatMultiply(shinQ, quatMultiply(restFootRel, quatFromEulerXYZ(ankleE))));
+  const footFrame: PoseFrame = { pos: sub(ankle, qRot(footQ, [0, ANKLE_HEIGHT, 0])), quat: footQ };
+  // Thigh frame: canonical rest-space points around the thigh follow the hip rotation about the hip joint.
+  const thighDelta = normalizeQuat(quatMultiply(thighQ, conjQuat(restThigh)));
+  const thighFrame: PoseFrame = { pos: sub(hip, qRot(thighDelta, hipCanon)), quat: thighDelta };
+  // Knee pad frame: maps the canonical pad position (front of the knee) and follows half the knee bend.
+  const shinDelta = normalizeQuat(quatMultiply(shinQ, conjQuat(restShinWorld)));
+  const padDelta = nlerpQuat(thighDelta, shinDelta, 0.5);
+  const kneeFrame: PoseFrame = { pos: add(knee, qRot(padDelta, KNEE_PAD_OFFSET)), quat: padDelta };
+  return { hip, knee, ankle, thighQ, shinQ, footQ, footFrame, thighFrame, kneeFrame };
+}
+
+interface SolvedHumanoid {
+  landmarks: HumanoidLandmarks;
+  k: number;
+  armAngle: number;
+  torsoRel: PoseFrame; // canonical -> posed (unshifted, canonical scale)
+  headRel: PoseFrame;
+  shift: Vec3;
+  armR: ArmSolve; armL: ArmSolve;
+  legR: LegSolve; legL: LegSolve;
+  armRF: ArmSolve; armLF: ArmSolve; // shifted world copies
+  legRF: LegSolve; legLF: LegSolve;
+  headFrame: PoseFrame; // canonical -> posed world (shifted)
+}
+
+function solveHumanoid(opts: HumanoidLandmarkOptions): SolvedHumanoid {
   const height = assertHeight(opts.height);
   const armAngle = assertArmAngle(opts.armAngle);
+  const pose = assertPose(opts.pose);
   const k = height / 1.8;
+  const posed = opts.pose !== undefined;
+
+  const torsoQ = quatFromEulerXYZ(poseVec3(pose.torso, "torso", [0, 0, 0]));
+  const torsoRel = frameAboutPivot(POSE_WAIST, torsoQ);
+  const headQ = quatFromEulerXYZ(poseVec3(pose.head, "head", [0, 0, 0]));
+  const headRel = frameMul(torsoRel, frameAboutPivot(POSE_NECK, headQ));
+
+  const armR = solveArm(1, torsoRel, armAngle, pose);
+  const armL = solveArm(-1, torsoRel, armAngle, pose);
+  const legR = solveLeg(1, pose);
+  const legL = solveLeg(-1, pose);
+
+  // Ground the soles: test sole contact points in local boot space.
+  const solePts: Vec3[] = [[-0.05, 0, -0.09], [0.05, 0, -0.09], [-0.05, 0, 0.2], [0.05, 0, 0.2], [0, 0, 0.215], [0, 0, -0.1]];
+  let minY = Infinity;
+  for (const leg of [legR, legL]) {
+    for (const p of solePts) {
+      const w = applyPoseFrame(leg.footFrame, p);
+      if (w[1] < minY) minY = w[1];
+    }
+  }
+  const rootOff = poseVec3(pose.root, "root", [0, 0, 0]);
+  const shift: Vec3 = [rootOff[0], -minY + rootOff[1], rootOff[2]];
+
+  const shiftFrame = (f: PoseFrame): PoseFrame => ({ pos: add(f.pos, shift), quat: f.quat });
+  const shiftArm = (a: ArmSolve): ArmSolve => ({
+    ...a,
+    shoulder: add(a.shoulder, shift),
+    elbow: add(a.elbow, shift),
+    wrist: add(a.wrist, shift),
+    handFrame: shiftFrame(a.handFrame),
+  });
+  const shiftLeg = (l: LegSolve): LegSolve => ({
+    ...l,
+    hip: add(l.hip, shift),
+    knee: add(l.knee, shift),
+    ankle: add(l.ankle, shift),
+    footFrame: shiftFrame(l.footFrame),
+    thighFrame: shiftFrame(l.thighFrame),
+    kneeFrame: shiftFrame(l.kneeFrame),
+  });
+  const armRF = shiftArm(armR), armLF = shiftArm(armL);
+  const legRF = shiftLeg(legR), legLF = shiftLeg(legL);
+  const torsoShifted = shiftFrame(torsoRel);
+  const headShifted = shiftFrame(headRel);
+
   const sc = (p: Vec3): Vec3 => [p[0] * k, p[1] * k, p[2] * k];
-  const dx = Math.sin(armAngle), dy = -Math.cos(armAngle);
-  const shR: Vec3 = [0.205, 1.462, 0];
-  const elR: Vec3 = [shR[0] + dx * 0.30, shR[1] + dy * 0.30, 0.008];
-  const wrR: Vec3 = [elR[0] + dx * 0.27, elR[1] + dy * 0.27, 0.032];
-  const mir = (p: Vec3): Vec3 => [-p[0], p[1], p[2]];
+  const scFrame = (f: PoseFrame): PoseFrame => ({ pos: sc(f.pos), quat: f.quat });
+  const landmarks: HumanoidLandmarks = {
+    height,
+    armAngle,
+    posed,
+    head: sc(applyPoseFrame(headShifted, HEAD_CENTER_CANON)),
+    headTop: sc(applyPoseFrame(headShifted, HEAD_TOP_CANON))[1],
+    neckBase: sc(applyPoseFrame(torsoShifted, [0, 1.5, -0.005])),
+    shoulderL: sc(armLF.shoulder), shoulderR: sc(armRF.shoulder),
+    elbowL: sc(armLF.elbow), elbowR: sc(armRF.elbow),
+    wristL: sc(armLF.wrist), wristR: sc(armRF.wrist),
+    chest: sc(applyPoseFrame(torsoShifted, [0, 1.34, 0.005])),
+    waist: sc(applyPoseFrame(torsoShifted, POSE_WAIST)),
+    pelvis: sc(add([0, 0.965, 0], shift)),
+    hipL: sc(legLF.hip), hipR: sc(legRF.hip),
+    kneeL: sc(legLF.knee), kneeR: sc(legRF.knee),
+    ankleL: sc(legLF.ankle), ankleR: sc(legRF.ankle),
+    frames: {
+      torso: scFrame(torsoShifted),
+      head: scFrame(headShifted),
+      handR: scFrame(armRF.handFrame), handL: scFrame(armLF.handFrame),
+      footR: scFrame(legRF.footFrame), footL: scFrame(legLF.footFrame),
+      thighR: scFrame(legRF.thighFrame), thighL: scFrame(legLF.thighFrame),
+      kneeR: scFrame(legRF.kneeFrame), kneeL: scFrame(legLF.kneeFrame),
+    },
+  };
   return {
-    height, armAngle,
-    head: sc([0, 1.705, 0.006]),
-    headTop: 1.822 * k,
-    neckBase: sc([0, 1.5, -0.005]),
-    shoulderL: sc(mir(shR)), shoulderR: sc(shR),
-    elbowL: sc(mir(elR)), elbowR: sc(elR),
-    wristL: sc(mir(wrR)), wristR: sc(wrR),
-    chest: sc([0, 1.34, 0.005]),
-    waist: sc([0, 1.12, 0.004]),
-    pelvis: sc([0, 0.965, 0]),
-    hipL: sc(mir([0.092, 0.895, 0])), hipR: sc([0.092, 0.895, 0]),
-    kneeL: sc(mir([0.102, 0.505, 0.012])), kneeR: sc([0.102, 0.505, 0.012]),
-    ankleL: sc(mir([0.1, 0.105, -0.005])), ankleR: sc([0.1, 0.105, -0.005]),
+    landmarks, k, armAngle, torsoRel, headRel, shift,
+    armR, armL, legR, legL, armRF, armLF, legRF, legLF,
+    headFrame: headShifted,
   };
 }
 
+/** Skeleton joint positions and attachment frames for the Tideforge humanoid. */
+export function humanoidLandmarks(opts: HumanoidLandmarkOptions = {}): HumanoidLandmarks {
+  return solveHumanoid(opts).landmarks;
+}
+
 // ---------------------------------------------------------------------------
-// SDF humanoid sculpt
+// SDF body pieces (local frames, canonical 1.8 m scale)
 // ---------------------------------------------------------------------------
 
 function smoothMany(base: Sdf, list: Array<[Sdf, number]>): Sdf {
@@ -108,111 +455,219 @@ function smoothMany(base: Sdf, list: Array<[Sdf, number]>): Sdf {
   return out;
 }
 
-function mirroredCap(a: Vec3, b: Vec3, ra: number, rb?: number): [Sdf, Sdf] {
-  return [
-    sdCapsule(a, b, ra, rb),
-    sdCapsule([-a[0], a[1], a[2]], [-b[0], b[1], b[2]], ra, rb),
+function buildLowerBodySdf(): Sdf {
+  let s: Sdf = sdEllipsoid([0, 0.975, 0], [0.166, 0.125, 0.112]); // pelvis
+  const adds: Array<[Sdf, number]> = [
+    [sdEllipsoid([0, 1.05, 0.0], [0.156, 0.105, 0.106]), 0.045], // lower belly
+    [sdEllipsoid([0.074, 0.942, -0.062], [0.078, 0.09, 0.074]), 0.04], // glute R
+    [sdEllipsoid([-0.074, 0.942, -0.062], [0.078, 0.09, 0.074]), 0.04], // glute L
+    [sdEllipsoid([0, 0.93, 0.055], [0.1, 0.075, 0.065]), 0.04], // lower abdomen
   ];
+  s = smoothMany(s, adds);
+  return sdfSmoothIntersect(s, (x, y, z) => 0.84 - y, 0.0);
 }
 
-function buildBodySdf(lm: HumanoidLandmarks): Sdf {
-  // Canonical (height 1.8) coordinates in metres; scaled to `height` after meshing.
-  const a = lm.armAngle;
-  // --- Torso core -----------------------------------------------------------
-  let torso: Sdf = sdEllipsoid([0, 0.975, 0], [0.166, 0.125, 0.112]); // pelvis
-  const torsoAdds: Array<[Sdf, number]> = [
-    [sdEllipsoid([0, 1.06, 0.0], [0.156, 0.105, 0.106]), 0.045], // lower belly
-    [sdEllipsoid([0, 1.145, 0.008], [0.144, 0.125, 0.102]), 0.05], // abdomen
+function buildUpperTorsoLocalSdf(): Sdf {
+  // Canonical world coordinates (rotated as one rigid torso around the waist).
+  let s: Sdf = sdEllipsoid([0, 1.145, 0.008], [0.144, 0.125, 0.102]); // abdomen
+  const adds: Array<[Sdf, number]> = [
     [sdEllipsoid([0, 1.35, 0.004], [0.186, 0.17, 0.126]), 0.06], // ribcage
     [sdEllipsoid([0, 1.375, -0.058], [0.19, 0.145, 0.086]), 0.05], // upper back
     [sdEllipsoid([0.085, 1.382, 0.07], [0.088, 0.066, 0.058]), 0.032], // pec R
     [sdEllipsoid([-0.085, 1.382, 0.07], [0.088, 0.066, 0.058]), 0.032], // pec L
-    [sdEllipsoid([0.074, 0.942, -0.062], [0.078, 0.09, 0.074]), 0.04], // glute R
-    [sdEllipsoid([-0.074, 0.942, -0.062], [0.078, 0.09, 0.074]), 0.04], // glute L
+    [sdCapsule([0.17, 1.468, -0.01], [0.01, 1.535, -0.014], 0.05, 0.052), 0.04], // trap R
+    [sdCapsule([-0.17, 1.468, -0.01], [-0.01, 1.535, -0.014], 0.05, 0.052), 0.04], // trap L
+    [sdCapsule([0, 1.62, 0.0], [0, 1.49, -0.008], 0.05, 0.057), 0.028], // neck
+    [sdEllipsoid([0, 1.5, -0.04], [0.1, 0.09, 0.08]), 0.04], // upper back / neck base
   ];
-  torso = smoothMany(torso, torsoAdds);
-  // Trapezius slopes neck -> shoulders.
-  torso = sdfSmoothUnion(torso, sdCapsule([0.17, 1.468, -0.01], [0.01, 1.535, -0.014], 0.05, 0.052), 0.04);
-  torso = sdfSmoothUnion(torso, sdCapsule([-0.17, 1.468, -0.01], [-0.01, 1.535, -0.014], 0.05, 0.052), 0.04);
-  // Neck.
-  torso = sdfSmoothUnion(torso, sdCapsule([0, 1.62, 0.0], [0, 1.49, -0.008], 0.05, 0.057), 0.028);
-
-  // --- Arms (mirrored pairs) ------------------------------------------------
-  const dx = Math.sin(a), dy = -Math.cos(a);
-  const sh: Vec3 = [0.205, 1.462, 0];
-  const el: Vec3 = [sh[0] + dx * 0.30, sh[1] + dy * 0.30, 0.008];
-  const wr: Vec3 = [el[0] + dx * 0.27, el[1] + dy * 0.27, 0.032];
-  const armRot: Vec3 = [0, 0, a];
-  const armPts = (t: number, ox = 0, oy = 0, oz = 0): Vec3 => [
-    sh[0] + (el[0] - sh[0]) * t + ox,
-    sh[1] + (el[1] - sh[1]) * t + oy,
-    sh[2] + (el[2] - sh[2]) * t + oz,
-  ];
-  let body = torso;
-  // Deltoids
-  body = sdfSmoothUnion(body, sdSphere(sh, 0.068), 0.038);
-  body = sdfSmoothUnion(body, sdSphere([-sh[0], sh[1], sh[2]], 0.068), 0.038);
-  body = sdfSmoothUnion(body, sdEllipsoid(armPts(0.14), [0.06, 0.085, 0.062], armRot), 0.032);
-  body = sdfSmoothUnion(body, sdEllipsoid([-armPts(0.14)[0], armPts(0.14)[1], armPts(0.14)[2]], [0.06, 0.085, 0.062], [-armRot[0], -armRot[1], -armRot[2]]), 0.032);
-  // Upper arm + biceps/triceps + elbow + forearm mass
-  for (const s of [1, -1]) {
-    const sp = (p: Vec3): Vec3 => [p[0] * s, p[1], p[2]];
-    const rot: Vec3 = [0, 0, a * s];
-    body = sdfSmoothUnion(body, sdCapsule(sp(sh), sp(el), 0.06, 0.046), 0.03);
-    body = sdfSmoothUnion(body, sdEllipsoid(sp(armPts(0.48, 0, 0, 0.013)), [0.049, 0.092, 0.051], rot), 0.03);
-    body = sdfSmoothUnion(body, sdEllipsoid(sp(armPts(0.52, 0, 0, -0.013)), [0.047, 0.1, 0.05], rot), 0.03);
-    body = sdfSmoothUnion(body, sdSphere(sp(el), 0.046), 0.022);
-    body = sdfSmoothUnion(body, sdCapsule(sp(el), sp(wr), 0.047, 0.031), 0.025);
-    const fmid: Vec3 = [el[0] + (wr[0] - el[0]) * 0.3, el[1] + (wr[1] - el[1]) * 0.3, el[2] + (wr[2] - el[2]) * 0.3];
-    body = sdfSmoothUnion(body, sdEllipsoid(sp(fmid), [0.047, 0.088, 0.045], rot), 0.028);
-  }
-
-  // --- Legs (mirrored pairs) ------------------------------------------------
-  const hip: Vec3 = [0.092, 0.895, 0];
-  const knee: Vec3 = [0.102, 0.505, 0.012];
-  const ankle: Vec3 = [0.1, 0.105, -0.005];
-  for (const s of [1, -1]) {
-    const sp = (p: Vec3): Vec3 => [p[0] * s, p[1], p[2]];
-    body = sdfSmoothUnion(body, sdSphere(sp(hip), 0.088), 0.04);
-    body = sdfSmoothUnion(body, sdCapsule(sp(hip), sp(knee), 0.096, 0.06), 0.035);
-    body = sdfSmoothUnion(body, sdEllipsoid([0.098 * s, 0.7, 0.024], [0.078, 0.16, 0.079]), 0.04); // quad
-    body = sdfSmoothUnion(body, sdEllipsoid([0.096 * s, 0.7, -0.024], [0.071, 0.15, 0.071]), 0.04); // hamstring
-    body = sdfSmoothUnion(body, sdSphere(sp(knee), 0.061), 0.025);
-    body = sdfSmoothUnion(body, sdCapsule(sp(knee), sp(ankle), 0.058, 0.034), 0.03);
-    body = sdfSmoothUnion(body, sdEllipsoid([0.103 * s, 0.365, -0.027], [0.057, 0.12, 0.063]), 0.035); // calf
-  }
-  // Cut the open ends cleanly inside the glove/boot sockets.
-  body = sdfSmoothIntersect(body, (x, y, z) => 0.02 - y, 0.0);
-  return body;
+  s = smoothMany(s, adds);
+  return sdfSmoothIntersect(s, (x, y, z) => 1.02 - y, 0.0);
 }
 
+function buildUpperArmSdf(): Sdf {
+  // Local frame: origin at the shoulder joint, arm hanging along -Y, +Z forward.
+  let s: Sdf = sdSphere([0, 0, 0], 0.063); // deltoid
+  const adds: Array<[Sdf, number]> = [
+    [sdCapsule([0, 0, 0], [0, -UPPER_ARM_LEN, 0], 0.055, 0.043), 0.03],
+    [sdEllipsoid([0, -0.145, 0.014], [0.045, 0.09, 0.047]), 0.03], // biceps
+    [sdEllipsoid([0, -0.155, -0.014], [0.043, 0.098, 0.046]), 0.03], // triceps
+    [sdSphere([0, -UPPER_ARM_LEN, 0], 0.043), 0.022], // elbow
+  ];
+  s = smoothMany(s, adds);
+  return sdfSmoothIntersect(s, (x, y, z) => -0.31 - y, 0.0);
+}
+
+function buildForearmSdf(): Sdf {
+  // Local frame: origin at the elbow joint, forearm hanging along -Y.
+  let s: Sdf = sdCapsule([0, 0, 0], [0, -FOREARM_LEN, 0], 0.043, 0.030);
+  s = sdfSmoothUnion(s, sdEllipsoid([0, -0.08, 0.011], [0.043, 0.086, 0.042]), 0.028);
+  return sdfSmoothIntersect(s, (x, y, z) => -0.28 - y, 0.0);
+}
+
+function buildThighSdf(): Sdf {
+  // Local frame: origin at the hip joint, thigh along -Y.
+  let s: Sdf = sdSphere([0, 0, 0], 0.088);
+  const adds: Array<[Sdf, number]> = [
+    [sdCapsule([0, 0, 0], [0, -THIGH_LEN, 0], 0.096, 0.06), 0.035],
+    [sdEllipsoid([0, -0.195, 0.024], [0.078, 0.16, 0.079]), 0.04], // quad
+    [sdEllipsoid([0, -0.2, -0.024], [0.071, 0.15, 0.071]), 0.04], // hamstring
+    [sdSphere([0, -THIGH_LEN, 0], 0.061), 0.025], // knee
+  ];
+  s = smoothMany(s, adds);
+  return sdfSmoothIntersect(s, (x, y, z) => -0.401 - y, 0.0);
+}
+
+function buildShinSdf(): Sdf {
+  // Local frame: origin at the knee joint, shin along -Y, calf behind (-Z).
+  let s: Sdf = sdCapsule([0, 0, 0], [0, -SHIN_LEN, 0], 0.058, 0.034);
+  s = sdfSmoothUnion(s, sdEllipsoid([0, -0.155, -0.027], [0.057, 0.12, 0.063]), 0.035);
+  return sdfSmoothIntersect(s, (x, y, z) => -0.409 - y, 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// SDF head sculpt + facial parts
+// ---------------------------------------------------------------------------
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Eye globe centre/radius and spacing (canonical 1.8 m scale). */
+const EYE_X = 0.0325;
+const EYE_Y = 1.7;
+const EYE_Z = 0.0735;
+const EYE_R = 0.0130;
+
 function buildHeadSdf(): Sdf {
-  // Canonical space (head centre near y = 1.705, z = 0.006).
-  let h: Sdf = sdEllipsoid([0, 1.716, -0.004], [0.077, 0.096, 0.097]); // cranium
-  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.648, 0.024], [0.06, 0.062, 0.074]), 0.035); // jaw
-  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.606, 0.06], [0.03, 0.026, 0.03]), 0.03); // chin
-  h = sdfSmoothUnion(h, sdEllipsoid([0.049, 1.678, 0.05], [0.028, 0.024, 0.032]), 0.024); // cheekbone R
-  h = sdfSmoothUnion(h, sdEllipsoid([-0.049, 1.678, 0.05], [0.028, 0.024, 0.032]), 0.024);
-  h = sdfSmoothUnion(h, sdCapsule([-0.052, 1.716, 0.077], [0.052, 1.716, 0.077], 0.013, 0.013), 0.02); // brow ridge
-  h = sdfSmoothUnion(h, sdSphere([0.079, 1.689, 0.0], 0.0 + 0.021), 0.012); // ear R
-  h = sdfSmoothUnion(h, sdSphere([-0.079, 1.689, 0.0], 0.021), 0.012); // ear L
-  h = sdfSmoothUnion(h, sdEllipsoid([0.085, 1.694, 0.004], [0.008, 0.026, 0.017]), 0.008); // ear pinna R
-  h = sdfSmoothUnion(h, sdEllipsoid([-0.085, 1.694, 0.004], [0.008, 0.026, 0.017]), 0.008);
-  h = sdfSmoothUnion(h, sdCapsule([0, 1.708, 0.082], [0, 1.678, 0.096], 0.009, 0.0125), 0.016); // nose bridge/tip
-  h = sdfSmoothUnion(h, sdSphere([0.0125, 1.674, 0.094], 0.0095), 0.009); // nostril R
-  h = sdfSmoothUnion(h, sdSphere([-0.0125, 1.674, 0.094], 0.0095), 0.009);
-  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.656, 0.086], [0.024, 0.0065, 0.013]), 0.01); // upper lip
-  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.643, 0.085], [0.021, 0.0085, 0.013]), 0.009); // lower lip
-  // Carve eye sockets, seat eyeballs and cut the mouth crease.
-  h = sdfSmoothSubtract(h, sdSphere([0.032, 1.705, 0.086], 0.017), 0.01);
-  h = sdfSmoothSubtract(h, sdSphere([-0.032, 1.705, 0.086], 0.017), 0.01);
-  h = sdfSmoothUnion(h, sdSphere([0.032, 1.703, 0.0815], 0.0115), 0.004);
-  h = sdfSmoothUnion(h, sdSphere([-0.032, 1.703, 0.0815], 0.0115), 0.004);
-  h = sdfSmoothSubtract(h, sdSphere([0, 1.6495, 0.104], 0.0065), 0.003);
+  // Canonical 1.8 m scale; face toward +Z, head centre ~[0, 1.705, 0.006].
+  let h: Sdf = sdEllipsoid([0, 1.728, -0.008], [0.072, 0.090, 0.093]); // cranium
+  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.752, 0.030], [0.058, 0.046, 0.054]), 0.03); // forehead
+  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.668, 0.020], [0.055, 0.057, 0.058]), 0.032); // mid-face mass
+  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.646, 0.050], [0.038, 0.034, 0.036]), 0.028); // maxilla / mouth bed
+  for (const s of [-1, 1] as const) {
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.049, 1.694, 0.036], [0.019, 0.013, 0.028]), 0.022); // cheekbone
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.032, 1.686, 0.058], [0.024, 0.014, 0.024]), 0.014); // upper cheek
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.038, 1.654, 0.016], [0.012, 0.024, 0.024]), 0.022); // jaw side
+    h = sdfSmoothUnion(h, sdCapsule([s * 0.010, 1.720, 0.084], [s * 0.050, 1.716, 0.073], 0.009, 0.0075), 0.014); // brow ridge
+    h = sdfSmoothUnion(h, sdCapsule([s * 0.043, 1.634, 0.000], [s * 0.016, 1.609, 0.054], 0.011, 0.009), 0.022); // jawline
+  }
+  h = sdfSmoothUnion(h, sdSphere([0, 1.718, 0.084], 0.010), 0.012); // glabella
+  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.609, 0.065], [0.018, 0.014, 0.013]), 0.020); // chin
+  // Ears: pinna shell, helix rim, lobe, tragus, carved concha and antihelix.
+  for (const s of [-1, 1] as const) {
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.0745, 1.695, -0.004], [0.0085, 0.028, 0.018], [0, 0, s * 0.10]), 0.007);
+    h = sdfSmoothUnion(h, sdCapsule([s * 0.079, 1.716, -0.010], [s * 0.0835, 1.680, -0.004], 0.0036, 0.0032), 0.005);
+    h = sdfSmoothUnion(h, sdSphere([s * 0.0715, 1.6685, 0.002], 0.0068), 0.006);
+    h = sdfSmoothUnion(h, sdSphere([s * 0.0695, 1.694, 0.010], 0.0042), 0.005);
+    h = sdfSmoothSubtract(h, sdEllipsoid([s * 0.0785, 1.694, 0.0015], [0.0042, 0.0165, 0.0082]), 0.0022);
+    h = sdfSmoothUnion(h, sdCapsule([s * 0.0765, 1.706, 0.001], [s * 0.0775, 1.686, 0.002], 0.0022), 0.003);
+  }
+  // Eye region: shallow orbital hollow, lid bulges, almond opening and upper crease.
+  for (const s of [-1, 1] as const) {
+    const ex = s * EYE_X;
+    h = sdfSmoothSubtract(h, sdEllipsoid([ex, 1.701, 0.0870], [0.0195, 0.0125, 0.0080]), 0.006);
+    h = sdfSmoothUnion(h, sdEllipsoid([ex, 1.7100, 0.0804], [0.0168, 0.0030, 0.0076]), 0.005);
+    h = sdfSmoothUnion(h, sdEllipsoid([ex, 1.6904, 0.0804], [0.0156, 0.0018, 0.0068]), 0.005);
+    h = sdfSmoothSubtract(h, sdEllipsoid([ex, 1.6998, 0.0882], [0.0150, 0.0066, 0.0110], [0, 0, s * 0.05]), 0.0012);
+    h = sdfSmoothSubtract(h, sdCapsule([ex - s * 0.010, 1.7135, 0.0845], [ex + s * 0.012, 1.7105, 0.0800], 0.0011, 0.0010), 0.0015);
+  }
+  // Nose: bridge, tip, columella, alae, nostrils.
+  h = sdfSmoothUnion(h, sdCapsule([0, 1.714, 0.080], [0, 1.689, 0.0900], 0.0042, 0.0052), 0.009);
+  h = sdfSmoothUnion(h, sdSphere([0, 1.6810, 0.0940], 0.0064), 0.006);
+  h = sdfSmoothUnion(h, sdCapsule([0, 1.678, 0.0935], [0, 1.666, 0.0890], 0.0040, 0.0036), 0.005);
+  for (const s of [-1, 1] as const) {
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.0084, 1.6725, 0.0896], [0.0047, 0.0057, 0.0070]), 0.005);
+    h = sdfSmoothSubtract(h, sdEllipsoid([s * 0.0054, 1.6654, 0.0928], [0.0022, 0.0014, 0.0032]), 0.0015);
+  }
+  // Philtrum groove (shallow).
+  h = sdfSmoothSubtract(h, sdCapsule([0, 1.653, 0.0885], [0, 1.646, 0.0900], 0.0009, 0.0012), 0.0015);
+  // Lips: cupid's bow upper lip, fuller lower lip.
+  for (const s of [-1, 1] as const) {
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.0085, 1.6428, 0.0852], [0.0098, 0.0028, 0.0060], [0, s * 0.30, s * 0.06]), 0.0038);
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.0190, 1.6410, 0.0798], [0.0085, 0.0020, 0.0052], [0, s * 0.55, s * 0.08]), 0.0038);
+    h = sdfSmoothUnion(h, sdEllipsoid([s * 0.0150, 1.6362, 0.0800], [0.0095, 0.0032, 0.0058], [0, s * 0.50, s * 0.10]), 0.0045);
+  }
+  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.6428, 0.0870], [0.0062, 0.0030, 0.0058]), 0.0035);
+  h = sdfSmoothUnion(h, sdEllipsoid([0, 1.6356, 0.0848], [0.0195, 0.0042, 0.0066]), 0.005);
+  // Mouth crease.
+  const crease: Vec3[] = [[0.0300, 1.6390, 0.0784], [0.019, 1.6392, 0.0826], [0.009, 1.6394, 0.0864], [0, 1.6396, 0.0884]];
+  for (const s of [-1, 1] as const) {
+    for (let i = 0; i < crease.length - 1; i++) {
+      const a = crease[i], b = crease[i + 1];
+      const ra = 0.0012 + (0.0016 - 0.0012) * (i / (crease.length - 1));
+      const rb = 0.0012 + (0.0016 - 0.0012) * ((i + 1) / (crease.length - 1));
+      h = sdfSmoothSubtract(h, sdCapsule([s * a[0], a[1], a[2]], [s * b[0], b[1], b[2]], ra, rb), 0.0012);
+    }
+  }
   return h;
 }
 
-/** Right hand SDF in wrist-local space (wrist at origin, fingers toward -Y, fingers curl toward -X). */
+/** Hairline height for a given (x, z): forehead, temple recession, side and nape. */
+function hairlineY(x: number, z: number): number {
+  const ax = Math.abs(x);
+  let y = 1.642;
+  y += 0.044 * smoothstep(-0.10, -0.02, z); // nape up to above the ear
+  y += 0.018 * smoothstep(-0.02, 0.025, z); // sideburn / temple
+  y += 0.026 * smoothstep(0.025, 0.06, z); // temple to forehead
+  y += 0.022 * smoothstep(0.06, 0.088, z); // forehead hairline
+  y -= 0.008 * smoothstep(0.02, 0.06, ax) * (1 - smoothstep(0.07, 0.095, z)); // temple recession
+  return y;
+}
+
+function buildHairSdf(): Sdf {
+  let hair: Sdf = sdEllipsoid([0, 1.729, -0.002], [0.0785, 0.0925, 0.101]);
+  hair = sdfSmoothIntersect(hair, (x, y, z) => hairlineY(x, z) - y, 0.004);
+  for (const s of [-1, 1] as const) {
+    hair = sdfSmoothSubtract(hair, sdEllipsoid([s * 0.079, 1.692, -0.003], [0.014, 0.031, 0.021]), 0.003);
+    hair = sdfSmoothUnion(hair, sdCapsule([s * 0.077, 1.725, 0.010], [s * 0.072, 1.694, 0.017], 0.0052, 0.0036), 0.003);
+  }
+  return hair;
+}
+
+/** Raised paint-layer shell on the skin: keeps a thin band above the surface where `mask` is inside. */
+function surfacePatchSdf(head: Sdf, mask: Sdf, lift: number, base: number): Sdf {
+  return (x, y, z) => {
+    const d = head(x, y, z);
+    return Math.max(d - lift, -d - base, mask(x, y, z));
+  };
+}
+
+function browMaskSdf(): Sdf {
+  let m: Sdf = sdCapsule([0.010, 1.7225, 0.0950], [0.024, 1.7255, 0.0895], 0.0026, 0.0034);
+  m = sdfSmoothUnion(m, sdCapsule([0.024, 1.7255, 0.0895], [0.039, 1.7235, 0.0832], 0.0034, 0.0028), 0.002);
+  m = sdfSmoothUnion(m, sdCapsule([0.039, 1.7235, 0.0832], [0.053, 1.7175, 0.0770], 0.0028, 0.0013), 0.002);
+  return m;
+}
+
+function buildBrowsSdf(head: Sdf): Sdf {
+  const mask = browMaskSdf();
+  const mirrored: Sdf = (x, y, z) => mask(-x, y, z);
+  return surfacePatchSdf(head, (x, y, z) => Math.min(mask(x, y, z), mirrored(x, y, z)), 0.0022, 0.0002);
+}
+
+function beardMaskSdf(): Sdf {
+  let m: Sdf = sdEllipsoid([0, 1.612, 0.050], [0.050, 0.034, 0.048]);
+  m = sdfSmoothUnion(m, sdEllipsoid([0, 1.590, 0.026], [0.040, 0.022, 0.048]), 0.02);
+  for (const s of [-1, 1] as const) {
+    m = sdfSmoothUnion(m, sdCapsule([s * 0.030, 1.648, 0.076], [s * 0.046, 1.624, 0.050], 0.012, 0.015), 0.02);
+    m = sdfSmoothUnion(m, sdCapsule([s * 0.004, 1.650, 0.089], [s * 0.021, 1.647, 0.084], 0.006, 0.0045), 0.006);
+    m = sdfSmoothUnion(m, sdCapsule([s * 0.0715, 1.701, 0.010], [s * 0.067, 1.676, 0.024], 0.0075, 0.0055), 0.01);
+  }
+  // Keep lips and the area under the lower lip clean.
+  m = sdfSmoothSubtract(m, sdEllipsoid([0, 1.6385, 0.094], [0.0245, 0.0075, 0.02]), 0.004);
+  return m;
+}
+
+function buildBeardSdf(head: Sdf): Sdf {
+  return surfacePatchSdf(head, beardMaskSdf(), 0.0018, 0.0002);
+}
+
+// ---------------------------------------------------------------------------
+// Hands and feet
+// ---------------------------------------------------------------------------
+
+/** Right hand SDF in wrist-local space (wrist at origin, fingers toward -Y, thumb +Z). */
 function buildHandSdf(): Sdf {
   let h: Sdf = sdCapsule([0, 0.032, 0], [0, -0.012, 0], 0.03, 0.032); // wrist
   h = sdfSmoothUnion(h, sdEllipsoid([0, -0.052, 0.0], [0.0175, 0.052, 0.043]), 0.016); // palm
@@ -246,9 +701,24 @@ function buildFootSdf(): Sdf {
   f = sdfSmoothUnion(f, sdCapsule([0, 0.072, -0.005], [0, 0.052, 0.078], 0.044, 0.039), 0.03);
   f = sdfSmoothUnion(f, sdCapsule([0, 0.065, -0.012], [0, 0.125, -0.004], 0.038, 0.036), 0.028);
   f = sdfSmoothUnion(f, sdEllipsoid([0, 0.03, 0.145], [0.051, 0.029, 0.056]), 0.028); // forefoot
-  // Flat sole.
   f = sdfSmoothIntersect(f, (x, y, z) => 0.002 - y, 0.008);
   return f;
+}
+
+/** Reflect a right-side local part across X into its left-side twin (normals + winding flipped). */
+function reflectGeometryX(g: Geometry): Geometry {
+  const uv = ensureGeometryUv(g);
+  const P = new Float32Array(g.positions.length);
+  const N = new Float32Array(g.normals.length);
+  for (let i = 0; i < P.length; i += 3) {
+    P[i] = -g.positions[i]; P[i + 1] = g.positions[i + 1]; P[i + 2] = g.positions[i + 2];
+    N[i] = -g.normals[i]; N[i + 1] = g.normals[i + 1]; N[i + 2] = g.normals[i + 2];
+  }
+  const I = new Uint32Array(g.indices);
+  for (let t = 0; t < I.length; t += 3) {
+    const tmp = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = tmp;
+  }
+  return buildGeometry({ positions: P, normals: N, indices: I, uv }, true);
 }
 
 export interface HumanoidOptions extends HumanoidLandmarkOptions {
@@ -260,6 +730,10 @@ export interface HumanoidOptions extends HumanoidLandmarkOptions {
   handResolution?: number;
   /** Foot sampling resolution along its longest axis (default 30). */
   footResolution?: number;
+  /** Hair sampling resolution along its longest axis (default ~55% of headResolution). */
+  hairResolution?: number;
+  /** Also sculpt a short beard / stubble shell (default false). */
+  beard?: boolean;
 }
 
 export interface HumanoidBase {
@@ -272,55 +746,215 @@ export interface HumanoidBase {
   hands: Geometry;
   /** Both bare feet on the ground. */
   feet: Geometry;
+  /** Sclera (eye whites), posed. */
+  eyes: Geometry;
+  /** Iris discs, posed. */
+  irises: Geometry;
+  /** Pupil discs, posed. */
+  pupils: Geometry;
+  /** Eyebrows (raised surface layer on the head), posed. */
+  brows: Geometry;
+  /** Short hair cap, posed. */
+  hair: Geometry;
+  /** Short beard / stubble shell when opts.beard is true. */
+  beard?: Geometry;
 }
 
 /**
- * Sculpt a complete humanoid mannequin from blended SDF primitives.
- * Returns named world-space geometries + landmarks used to place garments/gear.
+ * Sculpt a complete humanoid mannequin from blended SDF primitives, optionally
+ * posed with FK legs/torso/head and FK or analytic-IK arms. Returns named
+ * world-space geometries + landmarks/frames used to place garments and gear.
  */
 export function humanoidBase(opts: HumanoidOptions = {}): HumanoidBase {
-  const lm = humanoidLandmarks(opts);
-  const k = lm.height / 1.8;
+  const solved = solveHumanoid(opts);
+  const lm = solved.landmarks;
+  const k = solved.k;
   const bodyRes = opts.resolution ?? 104;
   const headRes = opts.headResolution ?? 42;
   const handRes = opts.handResolution ?? 28;
   const footRes = opts.footResolution ?? 30;
-  for (const [label, v] of [["resolution", bodyRes], ["headResolution", headRes], ["handResolution", handRes], ["footResolution", footRes]] as const) {
+  const hairRes = opts.hairResolution ?? Math.max(22, Math.min(80, Math.round(headRes * 0.55)));
+  for (const [label, v] of [["resolution", bodyRes], ["headResolution", headRes], ["handResolution", handRes], ["footResolution", footRes], ["hairResolution", hairRes]] as const) {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 8 || v > 220) {
       throw new Error(`humanoidBase: ${label} must be a finite number between 8 and 220`);
     }
   }
+  const shift = solved.shift;
+  const addShift = (f: PoseFrame): { pos: Vec3; quat: Quat } => ({ pos: add(f.pos, shift), quat: f.quat });
+  const ID_FRAME: PoseFrame = { pos: [0, 0, 0], quat: IDENTITY_Q };
 
-  // Body (canonical 1.8 m scale), bounds derived from the arm pose.
-  const a = lm.armAngle;
-  const wrX = 0.205 + 0.57 * Math.sin(a);
-  const xr = Math.max(0.36, wrX + 0.085);
-  const bodySdf = buildBodySdf(lm);
-  let body = sdfMesh(bodySdf, { min: [-xr, -0.01, -0.2], max: [xr, 1.67, 0.24], resolution: bodyRes });
+  // --- Body SDF: lower body + rotated upper torso + posed limbs --------------
+  const lowerSdf = buildLowerBodySdf();
+  const upperSdf = buildUpperTorsoLocalSdf();
+  const upperArmSdf = buildUpperArmSdf();
+  const foreArmSdf = buildForearmSdf();
+  const thighSdf = buildThighSdf();
+  const shinSdf = buildShinSdf();
 
-  // Head.
-  let head = sdfMesh(buildHeadSdf(), { min: [-0.11, 1.56, -0.11], max: [0.11, 1.83, 0.14], resolution: headRes });
+  let bodySdf: Sdf = sdfTransform(lowerSdf, { pos: shift, quat: IDENTITY_Q });
+  bodySdf = sdfSmoothUnion(bodySdf, sdfTransform(upperSdf, addShift(solved.torsoRel)), 0.035);
+  const arms = [[solved.armR, solved.armRF], [solved.armL, solved.armLF]] as const;
+  for (const [unshifted, shifted] of arms) {
+    bodySdf = sdfSmoothUnion(bodySdf, sdfTransform(upperArmSdf, { pos: shifted.shoulder, quat: unshifted.upperQ }), 0.032);
+    bodySdf = sdfSmoothUnion(bodySdf, sdfTransform(foreArmSdf, { pos: shifted.elbow, quat: unshifted.foreQ }), 0.026);
+  }
+  const legs = [[solved.legR, solved.legRF], [solved.legL, solved.legLF]] as const;
+  for (const [unshifted, shifted] of legs) {
+    bodySdf = sdfSmoothUnion(bodySdf, sdfTransform(thighSdf, { pos: shifted.hip, quat: unshifted.thighQ }), 0.036);
+    bodySdf = sdfSmoothUnion(bodySdf, sdfTransform(shinSdf, { pos: shifted.knee, quat: unshifted.shinQ }), 0.026);
+  }
 
-  // Right hand in wrist-local space -> posed -> mirrored for the left.
+  // Sampling volume from posed joints/torso boxes.
+  const mn: Vec3 = [Infinity, Infinity, Infinity];
+  const mx: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const include = (p: Vec3, r: number): void => {
+    for (let a = 0; a < 3; a++) {
+      if (p[a] - r < mn[a]) mn[a] = p[a] - r;
+      if (p[a] + r > mx[a]) mx[a] = p[a] + r;
+    }
+  };
+  const torsoShifted = addShift(solved.torsoRel);
+  for (const x of [-0.23, 0.23]) for (const y of [0.84, 1.2]) for (const z of [-0.2, 0.2]) include(add([x, y, z], shift), 0.03);
+  for (const x of [-0.25, 0.25]) for (const y of [1.02, 1.68]) for (const z of [-0.22, 0.23]) include(applyPoseFrame(torsoShifted, [x, y, z]), 0.03);
+  for (const [, shifted] of arms) {
+    include(shifted.shoulder, 0.1); include(shifted.elbow, 0.075); include(shifted.wrist, 0.06);
+  }
+  for (const [, shifted] of legs) {
+    include(shifted.hip, 0.11); include(shifted.knee, 0.085); include(shifted.ankle, 0.08);
+  }
+  let body = sdfMesh(bodySdf, { min: mn, max: mx, resolution: bodyRes });
+
+  // --- Head, face parts -------------------------------------------------------
+  const headSdf = buildHeadSdf();
+  const headCanonical = sdfMesh(headSdf, { min: [-0.093, 1.574, -0.108], max: [0.093, 1.832, 0.114], resolution: headRes });
+  const hairCanonical = sdfMesh(buildHairSdf(), { min: [-0.088, 1.634, -0.112], max: [0.088, 1.834, 0.104], resolution: hairRes });
+  const browsCanonical = sdfMesh(buildBrowsSdf(headSdf), { min: [-0.06, 1.708, 0.064], max: [0.06, 1.734, 0.104], resolution: [60, 16, 22] });
+  const eyeFront = EYE_Z + EYE_R;
+  const eyeSpheres: Geometry[] = [];
+  const irisDiscs: Geometry[] = [];
+  const pupilDiscs: Geometry[] = [];
+  for (const s of [-1, 1]) {
+    eyeSpheres.push(transformGeometry(sphere({ radius: EYE_R, widthSegments: 22, heightSegments: 14 }), { pos: [s * EYE_X, EYE_Y, EYE_Z] }));
+    irisDiscs.push(transformGeometry(sphere({ radius: 0.0076, widthSegments: 18, heightSegments: 12 }), { pos: [s * EYE_X, EYE_Y, eyeFront - 0.0005], scale: [1, 1, 0.18] }));
+    pupilDiscs.push(transformGeometry(sphere({ radius: 0.0030, widthSegments: 14, heightSegments: 10 }), { pos: [s * EYE_X, EYE_Y, eyeFront + 0.0002], scale: [1, 1, 0.3] }));
+  }
+  const eyesCanonical = mergeGeometries(eyeSpheres);
+  const irisesCanonical = mergeGeometries(irisDiscs);
+  const pupilsCanonical = mergeGeometries(pupilDiscs);
+  const beardCanonical = opts.beard === true
+    ? sdfMesh(buildBeardSdf(headSdf), { min: [-0.085, 1.574, -0.06], max: [0.085, 1.729, 0.112], resolution: Math.max(24, Math.round(headRes * 0.5)) })
+    : undefined;
+  const headXf = { pos: solved.headFrame.pos, quat: solved.headFrame.quat };
+  let head = transformGeometry(headCanonical, headXf);
+  let hair = transformGeometry(hairCanonical, headXf);
+  let brows = transformGeometry(browsCanonical, headXf);
+  let eyes = transformGeometry(eyesCanonical, headXf);
+  let irises = transformGeometry(irisesCanonical, headXf);
+  let pupils = transformGeometry(pupilsCanonical, headXf);
+  let beard = beardCanonical ? transformGeometry(beardCanonical, headXf) : undefined;
+
+  // --- Hands / feet -------------------------------------------------------------
   const handLocal = sdfMesh(buildHandSdf(), { min: [-0.065, -0.215, -0.07], max: [0.045, 0.06, 0.09], resolution: handRes });
-  const wristCanon: Vec3 = [lm.wristR[0] / k, lm.wristR[1] / k, lm.wristR[2] / k];
-  const handR = transformGeometry(handLocal, { pos: wristCanon, rot: [0, 0, a] });
-  let hands = mirrorGeometry(handR, "x");
+  const handR = transformGeometry(handLocal, solved.armRF.handFrame);
+  const handL = transformGeometry(reflectGeometryX(handLocal), solved.armLF.handFrame);
+  let hands = mergeGeometries([handR, handL]);
 
-  // Right foot -> placed under the right ankle -> mirrored for the left.
   const footLocal = sdfMesh(buildFootSdf(), { min: [-0.075, -0.012, -0.1], max: [0.075, 0.16, 0.22], resolution: footRes });
-  const footR = transformGeometry(footLocal, { pos: [0.1, 0.0, 0.0] });
-  let feet = mirrorGeometry(footR, "x");
+  const footR = transformGeometry(footLocal, solved.legRF.footFrame);
+  const footL = transformGeometry(footLocal, solved.legLF.footFrame);
+  let feet = mergeGeometries([footR, footL]);
 
   if (Math.abs(k - 1) > 1e-9) {
     const s = { scale: k };
     body = transformGeometry(body, s);
     head = transformGeometry(head, s);
+    hair = transformGeometry(hair, s);
+    brows = transformGeometry(brows, s);
+    eyes = transformGeometry(eyes, s);
+    irises = transformGeometry(irises, s);
+    pupils = transformGeometry(pupils, s);
+    if (beard) beard = transformGeometry(beard, s);
     hands = transformGeometry(hands, s);
     feet = transformGeometry(feet, s);
   }
-  return { landmarks: lm, head, body, hands, feet };
+  return { landmarks: lm, head, body, hands, feet, eyes, irises, pupils, brows, hair, beard };
 }
+
+// ---------------------------------------------------------------------------
+// Body-region masks for garments on posed characters
+// ---------------------------------------------------------------------------
+
+function segDist(p: Vec3, a: Vec3, b: Vec3): number {
+  const ab = sub(b, a);
+  const l2 = dot(ab, ab);
+  if (l2 < 1e-12) return length(sub(p, a));
+  let t = dot(sub(p, a), ab) / l2;
+  t = Math.max(0, Math.min(1, t));
+  const q = add(a, scale(ab, t));
+  return length(sub(p, q));
+}
+
+export interface BodyRegionOptions {
+  /** Include torso (waist to neck). */
+  torso?: boolean;
+  /** Metres of torso below the waist to include (jacket hem; default 0.09). */
+  torsoHem?: number;
+  /** Include sleeves from shoulders to `sleeveEnd` fraction along the forearm (default 0.9). */
+  sleeves?: number | false;
+  /** Include trousers around the pelvis + legs down to `legEnd` along the shin (default 0.95). */
+  legs?: number | false;
+  /** Exclusion radius around the head centre (default 0.155). */
+  excludeHead?: number;
+}
+
+/**
+ * Predicate for garmentShell.keep that follows the posed skeleton: torso,
+ * sleeve and trouser regions based on landmarks/joint capsules. Points near
+ * the head are excluded so collars/necks stay clean.
+ */
+export function bodyRegionMask(lm: HumanoidLandmarks, opts: BodyRegionOptions = {}): (p: Vec3) => boolean {
+  const excludeHead = opts.excludeHead ?? 0.155;
+  const torso = opts.torso ?? true;
+  const torsoHem = opts.torsoHem ?? 0.09;
+  const sleeves = opts.sleeves ?? 0.9;
+  const legs = opts.legs ?? 0.95;
+  const torsoDown = normalize(sub(lm.waist, lm.chest));
+  const hemPoint = add(lm.waist, scale(torsoDown, torsoHem));
+  const torsoTop = lm.neckBase;
+  const armChains = [
+    [lm.shoulderR, lm.elbowR, lm.wristR] as const,
+    [lm.shoulderL, lm.elbowL, lm.wristL] as const,
+  ];
+  const legChains = [
+    [lm.hipR, lm.kneeR, lm.ankleR] as const,
+    [lm.hipL, lm.kneeL, lm.ankleL] as const,
+  ];
+  const pelvisCenter = add(lm.pelvis, [0, 0.005, 0]);
+  return (p: Vec3): boolean => {
+    if (length(sub(p, lm.head)) < excludeHead) return false;
+    if (torso && segDist(p, hemPoint, torsoTop) < 0.238) return true;
+    if (sleeves !== false) {
+      for (const [s, e, w] of armChains) {
+        const foreEnd = add(e, scale(sub(w, e), sleeves));
+        if (segDist(p, s, e) < 0.118 || segDist(p, e, foreEnd) < 0.118) return true;
+      }
+    }
+    if (legs !== false) {
+      for (const [h, k, a] of legChains) {
+        const shinEnd = add(k, scale(sub(a, k), legs));
+        if (segDist(p, h, k) < 0.165 || segDist(p, k, shinEnd) < 0.165) return true;
+      }
+      // Waistband / pelvis cap around the hip ellipse.
+      const dx = (p[0] - pelvisCenter[0]) / 0.208;
+      const dy = (p[1] - pelvisCenter[1]) / 0.075;
+      const dz = (p[2] - pelvisCenter[2]) / 0.166;
+      if (dx * dx + dy * dy + dz * dz <= 1) return true;
+    }
+    return false;
+  };
+}
+
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Folds (deterministic procedural wrinkle displacement)

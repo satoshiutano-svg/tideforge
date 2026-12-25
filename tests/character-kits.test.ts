@@ -11,11 +11,11 @@ import {
   sphere, mergeGeometries, transformGeometry,
   sdSphere, sdBox, sdCapsule, sdEllipsoid, sdTorus, sdCylinder, sdfUnion, sdfSmoothUnion,
   sdfSmoothIntersect, sdfSmoothSubtract, sdfOnion, sdfMirrorX, sdfDisplace, sdfOffset, sdfMesh,
-  humanoidLandmarks, humanoidBase, foldDisplacement, garmentShell, garmentTube, clothPanel,
-  collar, garmentProfile,
+  humanoidLandmarks, humanoidBase, bodyRegionMask, applyPoseFrame, quatFromBasis,
+  foldDisplacement, garmentShell, garmentTube, clothPanel, collar, garmentProfile,
   buckle, zipper, strap, molleWebbing, magPouch, tacticalVest, tacticalBelt, helmet, backpack,
-  rifle, kneePad, boots,
-  type Geometry, type KitPiece,
+  rifle, kneePad, boots, singleBoot,
+  type Geometry, type KitPiece, type Vec3, type HumanoidPose,
 } from "../src/index.ts";
 import { evaluateRecipeSource } from "../src/build.ts";
 
@@ -529,6 +529,155 @@ test("rifle variants and boots produce coherent hard-surface kits", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Phase 2.5: dynamic pose (FK/IK), grounded soles, frames, face parts
+// ---------------------------------------------------------------------------
+
+const POSE_TEST: HumanoidPose = {
+  torso: [0.14, 0.20, 0],
+  head: [0.02, -0.16, 0.02],
+  hipL: [-0.36, 0, -0.09], kneeL: [0.40, 0, 0], ankleL: [-0.04, -0.16, 0],
+  hipR: [0.18, 0, 0.12], kneeR: [0.38, 0, 0], ankleR: [-0.28, 0.24, 0],
+  handR: { wrist: [0.17, 1.10, 0.10], pole: [0.55, -0.35, -0.45] },
+  handL: { wrist: [-0.11, 1.00, 0.30], pole: [-0.65, -0.35, -0.2] },
+};
+const SOLE_PTS: Vec3[] = [[-0.05, 0, -0.09], [0.05, 0, -0.09], [-0.05, 0, 0.2], [0.05, 0, 0.2], [0, 0, 0.215], [0, 0, -0.1]];
+
+test("humanoid FK/IK pose keeps bone lengths, grounds both soles and fills frames", () => {
+  const rest = humanoidLandmarks();
+  assert.equal(rest.posed, false);
+  const restLen = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const armLen = restLen(rest.shoulderR, rest.elbowR), foreLen = restLen(rest.elbowR, rest.wristR);
+  const thighLen = restLen(rest.hipR, rest.kneeR), shinLen = restLen(rest.kneeR, rest.ankleR);
+
+  const lm = humanoidLandmarks({ pose: POSE_TEST });
+  assert.equal(lm.posed, true);
+  // Bone lengths are rigid through FK/IK.
+  for (const [a, b, want, label] of [
+    [lm.shoulderR, lm.elbowR, armLen, "upper arm R"], [lm.elbowR, lm.wristR, foreLen, "forearm R"],
+    [lm.shoulderL, lm.elbowL, armLen, "upper arm L"], [lm.elbowL, lm.wristL, foreLen, "forearm L"],
+    [lm.hipR, lm.kneeR, thighLen, "thigh R"], [lm.kneeR, lm.ankleR, shinLen, "shin R"],
+    [lm.hipL, lm.kneeL, thighLen, "thigh L"], [lm.kneeL, lm.ankleL, shinLen, "shin L"],
+  ] as const) {
+    assert.ok(Math.abs(restLen(a, b) - want) < 1e-9, `${label} length preserved`);
+  }
+  // IK wrists hit the targets (shifted by the grounding offset).
+  const shiftY = lm.pelvis[1] - 0.965;
+  assert.ok(Math.abs(lm.wristR[0] - 0.17) < 1e-9 && Math.abs(lm.wristR[1] - (1.10 + shiftY)) < 1e-9 && Math.abs(lm.wristR[2] - 0.10) < 1e-9, "handR IK reaches target");
+  assert.ok(Math.abs(lm.wristL[0] + 0.11) < 1e-9 && Math.abs(lm.wristL[1] - (1.00 + shiftY)) < 1e-9 && Math.abs(lm.wristL[2] - 0.30) < 1e-9, "handL IK reaches target");
+  assert.ok(Math.hypot(lm.elbowR[0] - lm.shoulderR[0], lm.elbowR[1] - lm.shoulderR[1], lm.elbowR[2] - lm.shoulderR[2]) > 0.1, "elbow bends");
+  // Posed torso leans forward and twists.
+  assert.ok(lm.chest[2] > rest.chest[2] + 0.03, "torso leans forward");
+  assert.ok(lm.shoulderL[2] > lm.shoulderR[2] + 0.05, `torso twists (left shoulder leads: ${lm.shoulderL[2]} vs ${lm.shoulderR[2]})`);
+  assert.ok(lm.shoulderR[1] < rest.shoulderR[1] - 0.02, "lean drops the shoulders");
+  assert.ok(lm.head[1] > lm.chest[1] + 0.3 && lm.head[2] > lm.chest[2] + 0.02, "head rides forward and above the leaned chest");
+
+  // Grounding: the lowest sole contact point of both feet touches y = 0, front foot flat, rear heel up.
+  const ys = lm.frames;
+  const footYs = (f: typeof ys.footR) => SOLE_PTS.map((p) => applyPoseFrame(f, p)[1]);
+  const rYs = footYs(ys.footR), lYs = footYs(ys.footL);
+  assert.ok(Math.abs(Math.min(...rYs, ...lYs)) < 1e-9, "a sole touches the ground");
+  assert.ok(Math.abs(Math.min(...lYs)) < 0.001, `left foot planted (${Math.min(...lYs)})`);
+  assert.ok(Math.max(...lYs) - Math.min(...lYs) < 0.02, "left sole flat");
+  assert.ok(Math.abs(Math.min(...rYs)) < 0.002 && rYs[0] - Math.min(...rYs) > 0.04, `right foot on the ball with heel raised (${rYs[0]})`);
+  assert.ok(lm.ankleL[2] > lm.ankleR[2] + 0.2, "left foot leads, right foot trails");
+
+  // Frames map canonical points to posed landmarks.
+  const near = (a: Vec3, b: Vec3, eps: number, label: string) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < eps, label);
+  near(applyPoseFrame(ys.torso, [0, 1.34, 0.005]), lm.chest, 1e-9, "torso frame maps chest");
+  near(applyPoseFrame(ys.head, [0, 1.705, 0.006]), lm.head, 1e-9, "head frame maps head centre");
+  near(ys.handR.pos, lm.wristR, 1e-9, "handR frame sits at the wrist");
+  assert.ok(ys.kneeR.pos[2] > lm.kneeR[2] + 0.04, "knee frame sits in front of the knee");
+  assert.ok(ys.footR.pos[1] < lm.ankleR[1] - 0.02, "foot frame sits below the ankle");
+
+  // Root offsets translate the whole rig.
+  const rootLm = humanoidLandmarks({ pose: { root: [0.3, 0.2, -0.1] } });
+  near(rootLm.pelvis, [0.3, 1.165, -0.1], 1e-9, "root xyz translates and y raises the rig by 0.2");
+
+  // Basis helper: identity and a 90 degree Z rotation.
+  const idQ = quatFromBasis([1, 0, 0], [0, 1, 0], [0, 0, 1]);
+  near(applyPoseFrame({ pos: [0, 0, 0], quat: idQ }, [0.2, -0.3, 0.4]), [0.2, -0.3, 0.4], 1e-9, "identity basis quat");
+  const zQ = quatFromBasis([0, 1, 0], [-1, 0, 0], [0, 0, 1]);
+  near(applyPoseFrame({ pos: [0, 0, 0], quat: zQ }, [1, 0, 0]), [0, 1, 0], 1e-9, "basis quat maps +X to +Y");
+
+  assert.throws(() => humanoidLandmarks({ pose: { torso: [0, 0] as any } }), /torso/);
+  assert.throws(() => humanoidLandmarks({ pose: { handR: { wrist: [NaN, 0, 0] } } }), /handR\.wrist/);
+  assert.throws(() => humanoidLandmarks({ pose: { head: [0, 0, Infinity] } }), /head/);
+  assert.throws(() => humanoidLandmarks({ pose: [] as any }), /pose/);
+});
+
+test("humanoidBase sculpts posed bodies, face parts (pupils/brows/hair), optional beard and skeleton masks", () => {
+  const opts = { resolution: 12, headResolution: 20, handResolution: 8, footResolution: 8 };
+  const rest = humanoidBase(opts);
+  for (const [label, g] of [
+    ["head", rest.head], ["body", rest.body], ["hands", rest.hands], ["feet", rest.feet],
+    ["eyes", rest.eyes], ["irises", rest.irises], ["pupils", rest.pupils], ["brows", rest.brows], ["hair", rest.hair],
+  ] as const) assertValidGeometry(g, `rest.${label}`);
+  assert.equal(rest.beard, undefined, "beard is opt-in");
+  const hb = bounds(rest.head), hrb = bounds(rest.hair), brb = bounds(rest.brows);
+  const eb = bounds(rest.eyes), ib = bounds(rest.irises), pb = bounds(rest.pupils);
+  assert.ok(hrb.min[1] > 1.63 && hrb.max[1] > hb.max[1] - 0.01, `hair cap covers the crown (${hrb.min[1]}..${hrb.max[1]})`);
+  assert.ok(hrb.min[2] < -0.08, "hair wraps the back of the head");
+  assert.ok(brb.min[0] < -0.03 && brb.max[0] > 0.03 && brb.min[1] > 1.70 && brb.max[1] < 1.74, "brows sit above the eyes");
+  assert.ok(brb.max[2] > hb.max[2] - 0.02, "brows sit proud of the face surface");
+  assert.ok(eb.min[0] < -0.04 && eb.max[0] > 0.04 && eb.min[1] > 1.66 && eb.max[1] < 1.74, "eyes in the sockets");
+  assert.ok(pb.max[2] > ib.max[2] && ib.max[2] > eb.max[2], "pupils sit in front of irises in front of the sclera");
+  // Rest frames are identity-ish for the posed landmarks helpers.
+  assert.ok(Math.hypot(rest.landmarks.chest[0], rest.landmarks.chest[1] - 1.34, rest.landmarks.chest[2] - 0.005) < 1e-9, "rest chest");
+  const f0 = applyPoseFrame(rest.landmarks.frames.footR, [0, 0, 0]);
+  assert.ok(Math.abs(f0[1]) < 1e-6, "rest boot frame on the ground");
+
+  const bearded = humanoidBase({ ...opts, beard: true });
+  assert.ok(bearded.beard, "beard built on request");
+  assertValidGeometry(bearded.beard!, "beard");
+  const bdb = bounds(bearded.beard!);
+  assert.ok(bdb.min[1] > 1.58 && bdb.max[1] < 1.72 && bdb.min[2] > 0.0 && bdb.max[2] > 0.08, `beard shell hugs the jaw (${bdb.min}..${bdb.max})`);
+
+  const posed = humanoidBase({ ...opts, pose: POSE_TEST });
+  assert.equal(posed.landmarks.posed, true);
+  for (const [label, g] of [["body", posed.body], ["head", posed.head], ["hands", posed.hands], ["hair", posed.hair], ["brows", posed.brows], ["pupils", posed.pupils]] as const) {
+    assertValidGeometry(g, `posed.${label}`);
+  }
+  const pbdy = bounds(posed.body);
+  assert.ok(pbdy.min[1] >= -0.01 && pbdy.max[1] < 1.68, `posed body on the ground (${pbdy.min[1]}..${pbdy.max[1]})`);
+  assert.ok(Math.abs(pbdy.min[0] + pbdy.max[0]) > 0.05, "posed body is no longer X-symmetric");
+  const phb = bounds(posed.head);
+  const restHb = bounds(rest.head);
+  assert.ok(phb.max[2] > restHb.max[2] + 0.02, "posed head moves forward with the lean");
+  const phair = bounds(posed.hair);
+  assert.ok(phair.min[0] < 0 && phair.max[0] > 0 && phair.max[1] > 1.75, "posed hair follows the head frame");
+
+  // Skeleton mask follows the pose.
+  const lm = rest.landmarks;
+  const full = bodyRegionMask(lm);
+  assert.equal(full(lm.chest), true, "torso included");
+  assert.equal(full(lm.head), false, "head excluded");
+  assert.equal(full([2, 2, 2]), false, "far point excluded");
+  const legsOnly = bodyRegionMask(lm, { torso: false, sleeves: false, legs: 0.95 });
+  assert.equal(legsOnly(lm.chest), false, "torso removed");
+  assert.equal(legsOnly([(lm.hipR[0] + lm.kneeR[0]) / 2, (lm.hipR[1] + lm.kneeR[1]) / 2, lm.hipR[2] + 0.05]), true, "thigh included");
+  assert.equal(legsOnly(lm.wristR), false, "wrists removed");
+  const maskPosed = bodyRegionMask(posed.landmarks, { torsoHem: 0.1, sleeves: 0.88 });
+  assert.equal(maskPosed(posed.landmarks.chest), true, "posed chest masked in");
+  const midBicep = applyPoseFrame(posed.landmarks.frames.torso, [0, 1.34, 0.005]);
+  assert.equal(maskPosed(midBicep), true, "posed torso point masked in");
+
+  assert.throws(() => humanoidBase({ ...opts, hairResolution: 2 }), /hairResolution/);
+});
+
+test("singleBoot builds one ankle-local boot, mirrored x and grounded", () => {
+  const one = singleBoot({ resolution: 16 });
+  assertPieceSet(one, "singleBoot", 5);
+  const b = bounds(mergeGeometries(one.map((p) => p.geometry)));
+  assert.ok(Math.abs(b.min[0] + b.max[0]) < 0.005 && b.max[0] > 0.05, "boot centred on the ankle");
+  assert.ok(b.min[1] > -0.01 && b.max[1] > 0.22 && b.max[1] < 0.3, `boot grounded (${b.min[1]}..${b.max[1]})`);
+  assert.ok(b.max[2] > 0.18 && b.min[2] < -0.08, "toe forward, heel back");
+  const pair = boots({ spacing: 0.2, resolution: 16 });
+  assert.equal(triCount(mergeGeometries(pair.map((p) => p.geometry))), 2 * triCount(mergeGeometries(one.map((p) => p.geometry))), "pair is two single boots");
+  assert.throws(() => singleBoot({ shaftHeight: 0.05 }), /shaftHeight/);
+  assert.throws(() => singleBoot({ resolution: 4 }), /resolution/);
+});
+
+// ---------------------------------------------------------------------------
 // End-to-end recipe: full gear mannequin compiles, validates and renders
 // ---------------------------------------------------------------------------
 
@@ -580,5 +729,15 @@ test("gear mannequin recipe compiles within budget, validates GLB and renders", 
   assert.ok(bs.nonBg > 2500, `beauty render shows the character (${bs.nonBg} lit px)`);
   assert.ok(cs.nonBg > 2500, `clay render shows the character (${cs.nonBg} lit px)`);
   assert.ok(beauty.rgba.some((v, i) => i % 4 !== 3 && v > 200), "beauty render has bright highlights");
-  assert.ok(beauty.rgba.some((v, i) => i % 4 === 0 && v > clay.rgba[i] + 10), "beauty uses palette colours unlike flat clay");
+  const greenish = (rgba: Uint8Array) => {
+    let n = 0;
+    for (let i = 0; i < rgba.length; i += 4) {
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      if (g > r + 8 && g > b + 8) n++;
+    }
+    return n;
+  };
+  const beautyGreen = greenish(beauty.rgba), clayGreen = greenish(clay.rgba);
+  assert.ok(beautyGreen > 400, `beauty renders the green combat jacket (${beautyGreen} green px)`);
+  assert.ok(clayGreen < 60 && clayGreen < beautyGreen / 4, `clay is neutral unlike the palette render (${clayGreen} vs ${beautyGreen})`);
 });

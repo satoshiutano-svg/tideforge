@@ -1098,16 +1098,10 @@ export interface BootOptions {
 }
 
 /**
- * Pair of lace-up combat boots. Origin on the ground between both ankles
- * (matches the humanoid ankles at x = ±0.10), toes +Z.
+ * Build the right boot (ankle-local space: x = 0 at the ankle centre, y = 0 on
+ * the ground, toes +Z) as named kit pieces.
  */
-export function boots(opts: BootOptions = {}): KitPiece[] {
-  const spacing = assertFinitePositive(opts.spacing ?? 0.20, "boots spacing");
-  const shaft = assertFinitePositive(opts.shaftHeight ?? 0.245, "boots shaftHeight");
-  if (shaft < 0.14 || shaft > 0.5) throw new Error("gear: boots shaftHeight must be between 0.14 and 0.5");
-  const res = opts.resolution ?? 30;
-  if (!Number.isFinite(res) || res < 12 || res > 100) throw new Error("gear: boots resolution must be between 12 and 100");
-
+function buildBootParts(shaft: number, res: number): KitPiece[] {
   // Right boot in ankle-local space (x = 0 at the ankle centre).
   let up: Sdf = sdEllipsoid([0, 0.07, 0.065], [0.05, 0.052, 0.115]); // vamp
   up = sdfSmoothUnion(up, sdSphere([0, 0.058, 0.15], 0.05), 0.03); // toe box
@@ -1153,19 +1147,45 @@ export function boots(opts: BootOptions = {}): KitPiece[] {
     [0, 0.224, 0.076], [0, 0.252, 0.092], [0, 0.268, 0.078], [0, 0.248, 0.06],
   ], { radius: 0.003, radialSegments: 5, caps: true }));
 
-  const shift = (g: Geometry, dx: number): Geometry => at(g, [dx, 0, 0]);
-  const totalSole = mergeAll([soleR, ...lugs]);
-  // Build each right boot at +spacing/2, then mirror across x = 0 for the left boot.
-  const upperPair = mirrorGeometry(shift(upperR, spacing / 2), "x");
-  const toePair = mirrorGeometry(shift(toeR, spacing / 2), "x");
-  const solePair = mirrorGeometry(shift(totalSole, spacing / 2), "x");
-  const midPair = mirrorGeometry(shift(midR, spacing / 2), "x");
-  const lacePair = mirrorGeometry(shift(mergeAll(laces), spacing / 2), "x");
   return [
-    piece("boot_uppers", upperPair, "leather"),
-    piece("boot_toe_caps", toePair, "rubber"),
-    piece("boot_soles", solePair, "rubber"),
-    piece("boot_midsoles", midPair, "rubber"),
-    piece("boot_laces", lacePair, "leather"),
+    piece("boot_upper", upperR, "leather"),
+    piece("boot_toe_cap", toeR, "rubber"),
+    piece("boot_sole", mergeAll([soleR, ...lugs]), "rubber"),
+    piece("boot_midsole", midR, "rubber"),
+    piece("boot_laces", mergeAll(laces), "leather"),
   ];
+}
+
+export interface SingleBootOptions {
+  /** Boot shaft height (default 0.245). */
+  shaftHeight?: number;
+  /** Upper SDF resolution (default 30). */
+  resolution?: number;
+}
+
+/**
+ * One lace-up combat boot (right, ankle-local: x = 0 at the ankle centre,
+ * y = 0 on the ground, toes +Z). The boot is mirror-symmetric in x, so the
+ * same pieces fit the left foot. Use with a posed foot frame.
+ */
+export function singleBoot(opts: SingleBootOptions = {}): KitPiece[] {
+  const shaft = assertFinitePositive(opts.shaftHeight ?? 0.245, "singleBoot shaftHeight");
+  if (shaft < 0.14 || shaft > 0.5) throw new Error("gear: singleBoot shaftHeight must be between 0.14 and 0.5");
+  const res = opts.resolution ?? 30;
+  if (!Number.isFinite(res) || res < 12 || res > 100) throw new Error("gear: singleBoot resolution must be between 12 and 100");
+  return buildBootParts(shaft, res);
+}
+
+/**
+ * Pair of lace-up combat boots. Origin on the ground between both ankles
+ * (matches the humanoid ankles at x = ±0.10), toes +Z.
+ */
+export function boots(opts: BootOptions = {}): KitPiece[] {
+  const spacing = assertFinitePositive(opts.spacing ?? 0.20, "boots spacing");
+  const shaft = assertFinitePositive(opts.shaftHeight ?? 0.245, "boots shaftHeight");
+  if (shaft < 0.14 || shaft > 0.5) throw new Error("gear: boots shaftHeight must be between 0.14 and 0.5");
+  const res = opts.resolution ?? 30;
+  if (!Number.isFinite(res) || res < 12 || res > 100) throw new Error("gear: boots resolution must be between 12 and 100");
+  const names = ["boot_uppers", "boot_toe_caps", "boot_soles", "boot_midsoles", "boot_laces"];
+  return buildBootParts(shaft, res).map((p, i) => piece(names[i], mirrorGeometry(at(p.geometry, [spacing / 2, 0, 0]), "x"), p.material));
 }
