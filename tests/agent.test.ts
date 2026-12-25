@@ -219,6 +219,7 @@ test("fetch-refs helper: help works and bad args exit 2", () => {
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /Usage: node scripts\/fetch-refs\.mjs/);
   assert.match(help.stdout, /\/tmp\/tideforge-refs/);
+  assert.match(help.stdout, /Searches the web/i);
   const missing = run([]);
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /missing subject/);

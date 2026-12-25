@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fast, key-free reference image fetcher for the tideforge-reference skill.
-// Queries the Openverse API (no key needed), downloads 3-6 small reference
-// photos in parallel and writes a sources.txt with title/author/license.
+// Runs a general web image search (Yandex Images, no API key), downloads 3-6
+// mid-size preview images in parallel and writes sources.txt with titles/pages.
 // Usage: node scripts/fetch-refs.mjs "<subject>" [--name slug] [--n 6] [--out DIR]
 
 import * as fs from "node:fs";
@@ -9,7 +9,8 @@ import * as path from "node:path";
 
 const HELP = `Usage: node scripts/fetch-refs.mjs "<subject>" [options]
 
-Downloads 3-6 reference photos to /tmp/tideforge-refs/<name>/ (never into the repo).
+Searches the web for top images of the subject and downloads 3-6 of them to
+/tmp/tideforge-refs/<name>/ (never into the repo).
 
 Options:
   --name SLUG   Folder name under /tmp/tideforge-refs/ (default: slug of subject)
@@ -20,6 +21,17 @@ Options:
 Example:
   node scripts/fetch-refs.mjs "storm lantern" --name lantern --n 6
 `;
+
+const UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
+const EXT_BY_TYPE = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
 
 function parseArgs(argv) {
   const opts = { words: [], name: "", n: 6, out: "" };
@@ -35,14 +47,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-const EXT_BY_TYPE = {
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
-
 function slugify(text) {
   return text
     .toLowerCase()
@@ -51,23 +55,115 @@ function slugify(text) {
     .slice(0, 48) || "refs";
 }
 
-async function fetchWithTimeout(url, ms) {
+function fetchWithTimeout(url, ms, extraHeaders = {}) {
   return fetch(url, {
-    headers: { "user-agent": "tideforge-refs/0.1 (reference image fetch)" },
+    headers: { "user-agent": UA, ...extraHeaders },
     signal: AbortSignal.timeout(ms),
     redirect: "follow",
   });
 }
 
-async function downloadImage(url, ms = 15000) {
-  const res = await fetchWithTimeout(url, ms);
+function decodeEntities(text) {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function collectItems(node, out, depth = 0) {
+  if (!node || typeof node !== "object" || depth > 8) return;
+  if (Array.isArray(node)) {
+    for (const v of node) collectItems(v, out, depth + 1);
+    return;
+  }
+  if (typeof node.origUrl === "string" || (node.image && node.snippet)) out.push(node);
+  for (const v of Object.values(node)) collectItems(v, out, depth + 1);
+}
+
+async function searchWeb(query) {
+  const url =
+    "https://yandex.com/images/search?" + new URLSearchParams({ text: query, lr: "87" }).toString();
+  const res = await fetchWithTimeout(url, 20000, { "accept-language": "en-US,en;q=0.9" });
+  if (!res.ok) throw new Error(`image search HTTP ${res.status}`);
+  const html = await res.text();
+  const items = [];
+  for (const m of html.matchAll(/data-state="([^"]*)"/g)) {
+    if (!m[1].includes("origUrl")) continue;
+    try {
+      collectItems(JSON.parse(decodeEntities(m[1])), items);
+    } catch {
+      // Ignore state blobs that are not plain JSON.
+    }
+  }
+  if (items.length) return items;
+  if (/captcha|not a robot/i.test(html)) throw new Error("image search asked for a captcha");
+  throw new Error("no image results on the page");
+}
+
+function resultSize(item) {
+  const w = Number(item.origWidth || item.width) || 0;
+  const h = Number(item.origHeight || item.height) || 0;
+  return { w, h };
+}
+
+function pickResults(items, n) {
+  const picked = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (!item || (!item.thumbnail && !item.origUrl && !item.image)) continue;
+    const { w, h } = resultSize(item);
+    if (w && h && (w / h < 0.35 || w / h > 2.8)) continue; // skip banners / panoramas
+    const key = item.origUrl || item.docid || item.id || item.image;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    picked.push(item);
+    if (picked.length >= n) break;
+  }
+  return picked;
+}
+
+function candidateUrls(item) {
+  const pool = [...(item.viewerData?.preview || []), ...(item.viewerData?.dups || [])].filter(
+    (p) => p && p.url && p.w && p.h,
+  );
+  const mid = pool
+    .filter((p) => {
+      const max = Math.max(p.w, p.h);
+      return max >= 480 && max <= 1200;
+    })
+    .sort((a, b) => (a.fileSizeInBytes || 0) - (b.fileSizeInBytes || 0));
+  const urls = [];
+  if (mid[0]) urls.push(mid[0].url);
+  if (item.origUrl) urls.push(item.origUrl);
+  if (item.image) urls.push(item.image.startsWith("//") ? "https:" + item.image : item.image);
+  return [...new Set(urls.filter(Boolean))];
+}
+
+async function downloadImage(url, ms = 8000) {
+  const res = await fetchWithTimeout(url, ms, { referer: "https://yandex.com/" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const type = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!type.startsWith("image/")) throw new Error(`not an image (${type || "unknown type"})`);
+  if (!type.startsWith("image/") || type === "image/svg+xml") {
+    throw new Error(`not a bitmap image (${type || "unknown type"})`);
+  }
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length < 1024) throw new Error(`file too small (${buf.length} B)`);
   const ext = EXT_BY_TYPE[type] || "jpg";
   return { buf, ext };
+}
+
+function sourceHost(item, downloadedUrl) {
+  if (item.snippet?.domain) return item.snippet.domain;
+  for (const u of [item.snippet?.url, item.origUrl, downloadedUrl]) {
+    try {
+      return new URL(u).hostname.replace(/^www\./, "");
+    } catch {
+      // try next URL
+    }
+  }
+  return "unknown";
 }
 
 async function main() {
@@ -85,7 +181,7 @@ async function main() {
   }
   const query = opts.words.join(" ").trim();
   if (!query) {
-    console.error("err missing subject: pass a search phrase, e.g. \"storm lantern\"");
+    console.error('err missing subject: pass a search phrase, e.g. "storm lantern"');
     console.error('Run `node scripts/fetch-refs.mjs --help` for usage.');
     return 2;
   }
@@ -97,39 +193,16 @@ async function main() {
   const outDir = opts.out || path.join("/tmp/tideforge-refs", slugify(name));
   fs.mkdirSync(outDir, { recursive: true });
 
-  const apiUrl =
-    "https://api.openverse.org/v1/images/?" +
-    new URLSearchParams({
-      q: query,
-      page_size: String(Math.min(20, Math.max(opts.n * 2, 8))),
-      extension: "jpg",
-      mature: "false",
-    }).toString();
-
   let results;
   try {
-    const res = await fetchWithTimeout(apiUrl, 20000);
-    if (!res.ok) throw new Error(`Openverse API HTTP ${res.status}`);
-    const data = await res.json();
-    results = Array.isArray(data.results) ? data.results : [];
+    results = await searchWeb(query);
   } catch (err) {
-    console.error(`err could not search Openverse for "${query}": ${err.message}`);
+    console.error(`err could not search the web for "${query}": ${err.message}`);
     console.error("next: use your browser/web-search image tools, or curl a known image URL into " + outDir);
     return 1;
   }
 
-  const picked = [];
-  const seen = new Set();
-  for (const r of results) {
-    if (!r || (!r.thumbnail && !r.url)) continue;
-    const key = r.id || r.url || r.thumbnail;
-    if (seen.has(key)) continue;
-    const ratio = r.width && r.height ? r.width / r.height : 1;
-    if (ratio < 0.35 || ratio > 2.8) continue; // skip banners / panoramas
-    seen.add(key);
-    picked.push(r);
-    if (picked.length >= opts.n) break;
-  }
+  const picked = pickResults(results, opts.n);
   if (picked.length === 0) {
     console.error(`err no image results for "${query}"`);
     console.error("next: try a shorter/different search phrase, or use your browser/web-search image tools");
@@ -137,13 +210,13 @@ async function main() {
   }
 
   const downloads = await Promise.all(
-    picked.map(async (r, i) => {
-      for (const url of [r.thumbnail, r.url].filter(Boolean)) {
+    picked.map(async (item, i) => {
+      for (const url of candidateUrls(item)) {
         try {
           const img = await downloadImage(url);
-          return { index: i, r, ...img };
+          return { index: i, item, url, ...img };
         } catch {
-          // Try the next candidate URL (original after thumbnail).
+          // Try the next candidate URL (preview → original → tiny search thumb).
         }
       }
       return null;
@@ -157,21 +230,26 @@ async function main() {
     return 1;
   }
 
+  // Remove stale refN.* files from an earlier run so the folder matches sources.txt.
+  for (const old of fs.readdirSync(outDir)) {
+    if (/^ref\d+\.(jpe?g|png|webp|gif)$/i.test(old)) fs.rmSync(path.join(outDir, old), { force: true });
+  }
+
   const lines = [];
   const files = [];
   for (const [i, item] of ok.entries()) {
     const file = `ref${i + 1}.${item.ext}`;
     fs.writeFileSync(path.join(outDir, file), item.buf);
     files.push(file);
-    lines.push(`${file} — ${item.r.title || "untitled"}`);
-    lines.push(`  author: ${item.r.creator || "unknown"} | license: ${item.r.license || "unknown"} | provider: ${item.r.provider || "unknown"}`);
-    lines.push(`  source: ${item.r.foreign_landing_url || item.r.url || ""}`);
+    lines.push(`${file} — ${item.item.snippet?.title || item.item.alt || "untitled"}`);
+    lines.push(`  site: ${sourceHost(item.item, item.url)}`);
+    lines.push(`  page: ${item.item.snippet?.url || item.item.origUrl || item.url}`);
   }
   fs.writeFileSync(path.join(outDir, "sources.txt"), lines.join("\n") + "\n");
 
   console.log(`ok ${files.length} reference image${files.length === 1 ? "" : "s"} → ${outDir}`);
   console.log(`  ${files.join(" ")} + sources.txt`);
-  console.log(`next: open every image, then write the REFERENCE block in the recipe`);
+  console.log("next: open every image, then write the REFERENCE block in the recipe");
   return 0;
 }
 
