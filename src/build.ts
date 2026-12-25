@@ -26,6 +26,9 @@ import * as materialsRuntime from "./materials.ts";
 import * as meshOpsRuntime from "./mesh-ops.ts";
 import * as deformersRuntime from "./deformers.ts";
 import * as kitsRuntime from "./kits.ts";
+import * as sdfRuntime from "./sdf.ts";
+import * as characterRuntime from "./character.ts";
+import * as gearRuntime from "./gear.ts";
 import {
   FORMAT_NAMES,
   GENERATOR,
@@ -189,6 +192,7 @@ export interface AssetManifest {
 const RECIPE_RUNTIME: Record<string, unknown> = {
   ...coreRuntime, ...geometryRuntime, ...mapsRuntime, ...materialsRuntime,
   ...meshOpsRuntime, ...deformersRuntime, ...kitsRuntime,
+  ...sdfRuntime, ...characterRuntime, ...gearRuntime,
 };
 
 function stripTypeScript(source: string): string {

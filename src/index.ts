@@ -47,6 +47,9 @@ export type { MaterialPresetName } from "./materials.ts";
 export * from "./mesh-ops.ts";
 export * from "./deformers.ts";
 export * from "./kits.ts";
+export * from "./sdf.ts";
+export * from "./character.ts";
+export * from "./gear.ts";
 
 export {
   validateGlbStructure, validateGltfStructure, runChecks, GREMLINS, makeGremlin,
