@@ -1,12 +1,12 @@
 ---
 name: tideforge-materials
-description: Tideforge realistic PBR materials: complete copy-paste palette blocks for wooden props, furniture, vehicles, buildings and lanterns, plus texture-every-surface defaults, roughness, metallic, alpha and emissive rules. Load when choosing or fixing colors and materials.
+description: Realistic PBR materials: copy-paste palette blocks (props, furniture, vehicles, buildings, lanterns), 17 presets, maps/baked maps, roughness/metallic/alpha/emissive rules. Load when choosing or fixing materials.
 ---
 
 # Materials & complete palettes
 
-Palette entries live in `defineAsset({ palette: { key: { ... } } })`; `part(name, geometry, "key")` picks one. Spec: `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture? }` (defaults roughness 0.78, metallic 0, alpha 1; color `#rrggbb`).
-**Pick the closest block, copy it whole, adjust hex to the reference, use 4–8 keys and every key.**
+Palette: `defineAsset({ palette: { key: {...} } })`; `part(name, geom, "key")` picks one. Spec `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps?, mapSize?, baked? }` (defaults roughness 0.78, metallic 0, alpha 1; color `#rrggbb`).
+**Copy the closest block, adjust hex to reference, 4–8 keys, use every key.**
 
 ## Wooden prop (crate, chest, barrel, cart)
 ```ts
@@ -41,7 +41,6 @@ palette: {
 ```
 
 ## Building (hut, house, shed)
-
 ```ts
 palette: {
   siding: { color: "#8a6a48", roughness: 0.82, metallic: 0.02, texture: "wood" },
@@ -55,7 +54,6 @@ palette: {
 ```
 
 ## Lantern / lamp / emissive prop
-
 ```ts
 palette: {
   iron: { color: "#2c3038", roughness: 0.48, metallic: 0.85, texture: "metal" },
@@ -67,10 +65,11 @@ palette: {
 
 ## Rules
 
-- **Texture every major surface by default:** `wood | metal | fabric | stone | brick | concrete | rust | leather | paint | skin | nylon | ripstop | denim | rubber | camo`. Flat only for glass, emissive, tiny parts. Match: painted metal `paint`; weathered steel `rust`; masonry `brick`; slabs `concrete`; rock/roof `stone`; cloth `fabric`/`nylon`/`ripstop`/`denim`; straps `leather`; bodies `skin`; gear `camo`; tyres `rubber`. `materialPreset("steel"|"camo"|...)` returns full PBR materials. Reuse kinds to keep GLB small (`TF021`).
+- **Texture every major surface by default:** kinds `wood metal fabric stone brick concrete rust leather paint skin nylon ripstop denim rubber camo checker`; flat only glass, emissive, tiny parts. `paint` painted metal, `rust` weathered steel, `brick` masonry, `concrete` slabs, `stone` rock/roof, `fabric/nylon/ripstop/denim` cloth, `leather` straps, `skin` bodies, `camo` gear, `rubber` tyres. Reuse kinds (`TF021`).
+- **Presets:** `materialPreset(name, overrides?)` → full PBR spec (`maps` + `mapSize` 256): `skin` `skinDark` `nylon` `ripstop` `camo` `denim` `leather` `leatherBlack` `rubber` `polymer` `gunmetal` `steel` `brass` `wornMetal` `glass` `canvas` `mud`.
+- **Maps:** `maps: { albedo?, normal?, orm?, normalScale? }` (tileable kinds) or `baked: { size, albedo, normal, orm }` (from `bakeMaps`); `mapSize` 256 default, 512, 1024, 2048. Embedded in GLB, drawn in previews; UVs auto (`TF045`).
 - **Metallic:** metals 0.85–0.95; dielectrics (wood, stone, cloth, leather, rubber, plastic, ceramic, glass) 0–0.05 (dark glass 0.1); painted metal 0–0.2.
 - **Roughness:** polished metal/glass/ceramic 0.05–0.3; brushed metal 0.3–0.5; paint/plastic 0.35–0.5; wood 0.65–0.85; stone/brick/concrete 0.8–0.92; fabric/leather/rubber 0.7–0.95.
 - **Colors** from reference: 3–5 muted hex values + one accent, no neon. Split panels/trim into keys for tonal variation.
-- **Textures** are tileable, embedded in GLB on authored UVs (1 unit = 1 m), drawn in previews. Geometry gets UVs automatically (`TF045` = missing UVs). Add `maps:{albedo?,normal?,orm?,normalScale?}` for PBR maps.
-- **Alpha** (`alpha < 1`) = BLEND; use only for glass/water/fx with `doubleSided: true`. **Emissive:** lamps/windows/flames → `emissive: "#ff9d2e", emissiveStrength: 0.5–1.5`.
+- **Alpha** (`alpha < 1`) = BLEND; only glass/water/fx with `doubleSided: true`. **Emissive:** lamps/windows/flames → `emissive: "#ff9d2e", emissiveStrength: 0.5–1.5`.
 - Unused palette keys warn (`TF042`); keys lowercase/camelCase, unique.

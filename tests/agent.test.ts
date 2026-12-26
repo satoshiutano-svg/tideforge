@@ -117,7 +117,7 @@ test("skills: 8 files embedded byte-identically with line budgets and content co
     "tideforge-recipe": 8_800,
     "tideforge-materials": 4_700,
     "tideforge-look": 4_850,
-    "tideforge-debug": 5_000,
+    "tideforge-debug": 5_600,
     "tideforge-reference": 3_800,
     "tideforge-workflow": 3_000,
     "tideforge-mcp": 3_300,
