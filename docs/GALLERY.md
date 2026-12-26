@@ -9,6 +9,20 @@ Renders from Tideforge's own CPU renderer. Every asset below comes from one Type
   <br><sub><code>car.png</code> — 92-part vehicle with lofted body, glass canopy, merged wheels and textured PBR palette</sub>
 </p>
 
+## Hero operator — `examples/hero_operator.ts`
+
+<p align="center">
+  <img src="media/hero-operator.png" width="560" alt="Rigged hero operator with SDF body, gear, helmet and rifle">
+  <br><sub><code>hero-operator.png</code> — posed SDF operator with an 18-bone rig and auto skinning, baked helmet PBR maps, LOD chain, convex collision proxies and idle/aim/walk clips</sub>
+</p>
+
+## Gear mannequin — `examples/gear_mannequin.ts`
+
+<p align="center">
+  <img src="media/gear-mannequin.png" width="560" alt="SDF-sculpted gear mannequin in a two-handed rifle stance">
+  <br><sub><code>gear-mannequin.png</code> — SDF-sculpted soldier in a two-handed rifle stance with folded jacket, camo trousers, plate-carrier vest, helmet, pack, boots and suppressed carbine</sub>
+</p>
+
 ## Garden bench — `examples/garden_bench.ts`
 
 <p align="center">

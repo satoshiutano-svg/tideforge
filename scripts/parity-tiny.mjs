@@ -649,7 +649,9 @@ if (gates) {
   console.log(`${sizeOk ? "PASS" : "FAIL"} gate size: ${sizeMB.toFixed(2)} MB (limit 20 MB)`);
   gate("check", checkMs, 1000);
   gate("build", buildMs, 2000);
-  gate("view", viewMs, 5000);
+  // view test renders the hero lantern (6 procedural PBR maps generated in interpreted QuickJS):
+  // ~4-5.5 s on a loaded Linux x64 laptop, so the limit is 8 s to leave headroom without masking regressions.
+  gate("view", viewMs, 8000);
 }
 
 if (!keep) fs.rmSync(work, { recursive: true, force: true });

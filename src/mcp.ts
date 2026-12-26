@@ -13,7 +13,7 @@ import { LIGHTING_PRESETS } from "./render.ts";
 import { SKILLS, SKILL_NAMES, type SkillDef } from "./skills-data.ts";
 import { TEMPLATE_NAMES, getTemplate, renderTemplate } from "./templates.ts";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 export {
   SKILLS,

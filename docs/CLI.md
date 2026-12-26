@@ -184,7 +184,7 @@ Store lives at `~/.tideforge/lessons.json` with snapshots in `~/.tideforge/histo
 
 Targets: Linux x64 + arm64 (`-static`), macOS universal (arm64 + x86_64, `TIDEFORGE_UNIVERSAL=1`), Windows x64 (MinGW-w64 gcc + zlib). CI builds and parity-tests all four. Publishing a `v*` tag runs `.github/workflows/release.yml`, builds all four, writes `SHA256SUMS`, and creates a GitHub Release with assets `tideforge-linux-x64`, `tideforge-linux-arm64`, `tideforge-macos-universal`, `tideforge-windows-x64.exe`. End users need none of the build tools; building from source still requires Node ≥ 22.18, Bun and a C compiler with zlib (maintainers only).
 
-Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (measured ~3.1 MB on Linux x64), `check` ≤ 1 s, default sloop build ≤ 2 s, `view --size 256 --fast` ≤ 5 s.
+Speed/size gates enforced by `npm run parity -- --gates`: binary ≤ 20 MB (measured ~3.6 MB on Linux x64), `check` ≤ 1 s, default sloop build ≤ 2 s, hero-lantern `view --size 256 --fast` ≤ 8 s.
 
 ## Project layout
 
@@ -222,10 +222,12 @@ recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
 examples/lantern.ts        hero storm lantern prop with PBR maps, wire cage, louvered vent hood and camera presets
 examples/garden_bench.ts   furniture with merged slats + iron frame
 examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass canopy, merged wheels
+examples/gear_mannequin.ts SDF-sculpted gear mannequin: garments, vest, pack, helmet, rifle and boots
+examples/hero_operator.ts  full v0.4.0 pipeline: rigged SDF hero, baked helmet maps, LODs, collision proxies, idle/aim/walk clips
 docs/CLI.md        this file
 docs/API.md        recipe API reference
 docs/GALLERY.md    full render gallery (linked from README)
-docs/media/        renders (car, bench, lantern, sloop views/hero/sheet/diagnostics, turntable GIF)
+docs/media/        renders (car, bench, lantern, sloop views/hero/sheet/diagnostics, gear-mannequin, hero-operator, turntable GIF)
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
@@ -242,7 +244,7 @@ node --test tests/*.test.ts
 npm run skills:sync                         # after editing any skills/<name>/SKILL.md
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
-npm run parity -- --gates                   # 15 Node ↔ tiny parity checks + size/speed gates
+npm run parity -- --gates                   # 17 Node ↔ tiny parity checks + 4 gates (size/speed)
 git tag v0.2.0 && git push origin v0.2.0    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
@@ -260,8 +262,8 @@ env -i PATH=/usr/bin:/bin HOME=/tmp/tideforge-cleanhome ./dist/tideforge build r
 ## Honest limits
 
 - The renderer is a CPU rasterizer with GGX + analytic studio environment lighting and exposure presets (`--lighting studio|sun|overcast|dramatic`), but no HDRI/image-based lighting or runtime scene lights, and no shadows across transparent parts; previews are for validation and presentation, not offline film rendering.
-- Procedural textures are 16 tileable patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `skin`, `nylon`, `ripstop`, `denim`, `rubber`, `camo`, `checker`) chosen by name, plus 17 pure-code `materialPreset()` character/gear materials. The legacy `texture` field emits a 128 px albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` (with `mapSize` 256–2048) generates PBR albedo, tangent-space normal (OpenGL +Y-up) and packed ORM maps on authored UVs, plus tangents for normal-mapped meshes. Recipes cannot upload arbitrary image files yet, and there is no unwrap/atlas/bake step. Realistic output comes from combining maps/textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
+- Procedural textures are 16 tileable patterns (`wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `skin`, `nylon`, `ripstop`, `denim`, `rubber`, `camo`, `checker`) chosen by name, plus 17 pure-code `materialPreset()` character/gear materials. The legacy `texture` field emits a 128 px albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` (with `mapSize` 256–2048) generates PBR albedo, tangent-space normal (OpenGL +Y-up) and packed ORM maps on authored UVs, plus tangents for normal-mapped meshes. `unwrapAtlas()` + `bakeMaps()` generate code-only atlas UVs and high→low albedo/normal/ORM maps for `MaterialSpec.baked` (embedded as PNGs). Recipes cannot upload arbitrary image files yet. Realistic output comes from combining maps/textures with good geometry, bevels, secondary forms, detail and reference-matched PBR values.
 - Single-file recipes only: no relative imports inside recipes (keeps the binary loader simple and deterministic).
 - Deterministic bytes are guaranteed within a runtime. Node source and the tiny binary match byte-for-byte on GLB/manifest/all formats on Linux and Apple Silicon (Windows and Intel macOS: mesh floats within a small tolerance); preview PNGs are pixel-identical but compressed bytes can differ (Node zlib vs system zlib).
-- Scope for v0.3.0 is static geometry, materials, shape ops/deformers and skeletal rigging/skinning. Keyframe animation, morph targets, external texture files and explorable architecture/environments are not in this release; adaptive tessellation and Draco/KTX2 compression are not planned yet. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
+- Scope for v0.4.0 adds SDF character/garment/tactical gear kits, auto-UV unwrap + high→low map baking, LOD chains and collision proxies, and a humanoid rig with automatic skinning plus glTF rotation/translation clips (`idle` / `aim` / `walk` presets). Still missing: morph targets, external photo texture files and explorable architecture/environments; previews do not play animation clips. No animation state machines/blending, scale tracks, adaptive tessellation or Draco/KTX2 compression. Previews use a fixed CPU studio rig; final photorealism depends on recipe detail and the HDRI/PBR lighting of the engine viewing the GLB.
 - The tiny binary embeds QuickJS (interpreter, no JIT), so heavy renders are a few times slower than Node/Bun; previews compensate with parallel tile workers. macOS universal and Windows x64 builds are produced and parity-checked in CI. Reference image search (`refs`) depends on a live external image-search page and needs network; in the binary it also needs system `curl` (macOS, Windows 10+ and most Linux ship it). `refs` decodes only JPEG and PNG (pure TS) and skips WebP/AVIF/GIF candidates; its 2K composite is a reference contact sheet, not a game-ready texture.

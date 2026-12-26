@@ -34,6 +34,13 @@ One self-contained recipe → realistic, textured **GLB** (plus glTF, OBJ, STL, 
   <br><sub>Garden bench <code>examples/garden_bench.ts</code> &nbsp;·&nbsp; Wedge supercar <code>examples/lambo_gt.ts</code></sub>
 </p>
 
+<p align="center">
+  <img src="docs/media/gear-mannequin.png" width="300" alt="SDF-sculpted infantry gear mannequin render">
+  &nbsp;&nbsp;
+  <img src="docs/media/hero-operator.png" width="300" alt="Rigged hero operator with baked helmet maps, LODs and collision proxies">
+  <br><sub>Gear mannequin <code>examples/gear_mannequin.ts</code> &nbsp;·&nbsp; Hero operator <code>examples/hero_operator.ts</code> — SDF character + gear kits, baked maps, rig + clips, LODs and collision proxies</sub>
+</p>
+
 ---
 
 ## Start here — no coding needed
@@ -66,14 +73,16 @@ Works for any user on any OS: the agent detects your system and grabs the right 
 - **Fast workflow** — one skill covers the fast path, `tideforge new <template> <name> --quick` scaffolds a realistic textured recipe and builds it in one command, and `quick` returns stats + preview + next hint in 3 lines.
 - **Textures on every major surface** — 16 tileable procedural textures: `wood`, `metal`, `fabric`, `stone`, `brick`, `concrete`, `rust`, `leather`, `paint`, `skin`, `nylon`, `ripstop`, `denim`, `rubber`, `camo`, plus `checker` for UV checks. Materials can opt into generated albedo, normal and ORM PBR maps (`maps: { albedo, normal, orm }`, 256–2048 px). `materialPreset("camo" | "steel" | ...)` returns a ready PBR material (17 raw-character/gear presets); flat color is reserved for glass, emissive, rubber and tiny parts.
 - **PBR values that read correctly** — GGX specular with Smith visibility, energy-conserving diffuse, analytic studio environment reflections and ACES tone mapping; real metals stay metallic (0.85–0.95), wood/stone/fabric/leather stay dielectric, roughness matches the material instead of everything looking like shiny plastic. Preview lighting presets: `studio`, `sun`, `overcast`, `dramatic` (`--lighting`, `--exposure`).
+- **Characters, outfits & gear** — SDF-sculpted humanoid base with FK/IK posing, body-offset garments with folds, reusable tactical gear kits (vest, belt, helmet, pack, rifle, knee pads, boots), 17 PBR `materialPreset()` materials, and an 18-bone humanoid rig with automatic skinning plus looping `idle` / `aim` / `walk` glTF animation clips.
+- **Bake, LODs & collision** — `unwrapAtlas` + `bakeMaps` bake high→low albedo/normal/ORM maps into material `baked` maps; `lodChain` and `collisionProxy` add simplified LODs and convex hull/box/sphere/capsule collision proxies that stay in the GLB but are skipped in previews.
 - **Detail beyond blockout** — the built-in skills enforce bevels, secondary forms, seams, trim, fasteners, wear and one realism/detail pass before an asset is called finished.
 - **Reference-driven** — agents fetch 4 real photos as one numbered 2K `refs.png` sheet (rerun with `--again` for a fresh batch), then match silhouette, proportions, materials, palette and signature details back to `views.png`.
 
 ## What you get
 
-- **A production-ready model** — `.glb` by default, plus glTF, OBJ, STL and PLY on request, with PBR materials, authored UVs and tangents, and embedded procedural textures/maps.
+- **A production-ready model** — `.glb` by default, plus glTF, OBJ, STL and PLY on request, with PBR materials, authored UVs and tangents, embedded procedural textures/maps, optional baked maps, glTF skins + animations, LOD meshes and collision proxies.
 - **Preview renders** — a 2K four-angle `views.png`, a hero shot, a 6-view turnaround and a diagnostic sheet, all rendered on your CPU.
-- **Errors that tell you the fix** — stable `TF001`–`TF048` codes with a `fix:` hint, plus `inspect` and `compare` to catch regressions.
+- **Errors that tell you the fix** — stable `TF001`–`TF079` codes with a `fix:` hint, plus `inspect` and `compare` to catch regressions.
 
 ## For developers
 
@@ -100,13 +109,13 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 
 - Full command, binary, MCP and skills reference: [`docs/CLI.md`](docs/CLI.md)
 - Recipe API, materials, realism guidelines and budgets: [`docs/API.md`](docs/API.md)
-- More renders (sloop hull, storm lantern, bench, supercar): [`docs/GALLERY.md`](docs/GALLERY.md)
+- More renders (sloop hull, storm lantern, bench, supercar, hero operator, gear mannequin): [`docs/GALLERY.md`](docs/GALLERY.md)
 
 ## Good to know
 
 - Previews come from a CPU rasterizer with a fixed studio rig — a strong studio QA render, not an offline film render. Final photorealism depends on recipe detail and the lighting/HDRI in Blender, Godot, three.js or another PBR engine.
-- Textures are procedural and deterministic. The legacy `texture` field embeds a 128 px greyscale albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` generates PBR albedo, OpenGL +Y-up normal and ORM (occlusion/roughness/metallic) maps on authored UVs. Ten kinds are built in; recipes cannot upload photo textures yet.
-- v0.3.0 adds rigging/skinning, anchors, shape ops/deformers/sweeps and procedural PBR maps: no keyframe animation, external texture files or explorable environments yet. `refs` pulls 4 JPEG/PNG photos into one numbered 2048×2048 `refs.png` sheet (skipping WebP/AVIF/GIF) and `--again` fetches a fresh batch.
+- Textures are procedural and deterministic. The legacy `texture` field embeds a 128 px greyscale albedo PNG; `maps: { albedo?, normal?, orm?, normalScale? }` generates PBR albedo, OpenGL +Y-up normal and ORM (occlusion/roughness/metallic) maps on authored UVs. Sixteen kinds are built in; recipes cannot upload photo textures yet.
+- v0.4.0 adds auto-UV unwrap + high→low map baking, LOD chains and collision proxies, a humanoid rig with automatic skinning and looping `idle` / `aim` / `walk` glTF clips, and SDF-sculpted character, garment and tactical gear kits. Still missing: morph targets, external photo texture files and explorable environments. `refs` pulls 4 JPEG/PNG photos into one numbered 2048×2048 `refs.png` sheet (skipping WebP/AVIF/GIF) and `--again` fetches a fresh batch.
 - The tiny binary embeds QuickJS, so heavy renders are slower than Node; outputs match Node source (byte-identical on Linux and Apple Silicon, tiny float tolerance on Windows and Intel macOS). Its `refs` command uses system `curl` (the source checkout uses built-in `fetch`). All details in [`docs/CLI.md`](docs/CLI.md#honest-limits).
 
 ## License

@@ -770,7 +770,7 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
     assert.equal(lines.length, 7, "notification must not produce a response");
     assert.equal(lines[0].id, 1);
     assert.equal(lines[0].result.serverInfo.name, "tideforge");
-    assert.equal(lines[0].result.serverInfo.version, "0.3.0");
+    assert.equal(lines[0].result.serverInfo.version, "0.4.0");
     const toolNames = lines[1].result.tools.map((t: any) => t.name);
     assert.ok(toolNames.includes("tideforge_new"));
     assert.ok(toolNames.includes("tideforge_build"));
@@ -829,7 +829,7 @@ test("MCP tideforge_skill lists 8 skills, returns one skill's markdown and rejec
 test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare", () => {
   const v = runCli(["--version"]);
   assert.equal(v.status, 0);
-  assert.match(v.stdout.trim(), /^tideforge 0\.3\.0$/);
+  assert.match(v.stdout.trim(), /^tideforge 0\.4\.0$/);
 
   const bad = runCli(["frobnicate"]);
   assert.equal(bad.status, 2);

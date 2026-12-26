@@ -448,10 +448,28 @@ function texNoise(u: number, v: number, px: number, py: number, seed: number): n
   const x0 = Math.floor(x), y0 = Math.floor(y);
   const fx = x - x0, fy = y - y0;
   const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-  const wx0 = ((x0 % px) + px) % px, wx1 = (wx0 + 1) % px;
-  const wy0 = ((y0 % py) + py) % py, wy1 = (wy0 + 1) % py;
-  const a = texHash(wx0, wy0, seed), b = texHash(wx1, wy0, seed);
-  const c = texHash(wx0, wy1, seed), d = texHash(wx1, wy1, seed);
+  // u, v are normalised to [0, 1) by texturePattern, so x0/y0 are never negative
+  // and one modulo is enough. The four lattice hashes are inlined: QuickJS (tiny
+  // binary) calls this ~500k times per PBR-map recipe and call overhead dominates.
+  const wx0 = x0 % px, wx1 = wx0 + 1 === px ? 0 : wx0 + 1;
+  const wy0 = y0 % py, wy1 = wy0 + 1 === py ? 0 : wy0 + 1;
+  const hs = Math.imul(seed, 1442695041);
+  let h = (Math.imul(wx0, 374761393) + Math.imul(wy0, 668265263) + hs) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  const a = (h >>> 0) / 4294967295;
+  h = (Math.imul(wx1, 374761393) + Math.imul(wy0, 668265263) + hs) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  const b = (h >>> 0) / 4294967295;
+  h = (Math.imul(wx0, 374761393) + Math.imul(wy1, 668265263) + hs) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  const c = (h >>> 0) / 4294967295;
+  h = (Math.imul(wx1, 374761393) + Math.imul(wy1, 668265263) + hs) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  const d = (h >>> 0) / 4294967295;
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 

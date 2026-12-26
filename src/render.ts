@@ -1889,7 +1889,7 @@ export function renderTurnaroundSheet(asset: CompiledAsset, opts: SheetOptions =
     color: [240, 245, 250],
     tracking: 0.015,
   });
-  const subtitle = `TIDEFORGE 0.3.0  ·  GLTF 2.0 BINARY  ·  +Y UP  ·  ${asset.units.toUpperCase()}`;
+  const subtitle = `TIDEFORGE 0.4.0  ·  GLTF 2.0 BINARY  ·  +Y UP  ·  ${asset.units.toUpperCase()}`;
   const subtitleScale = textWidth(subtitle, 1.5, 0.08) <= availTitle ? 1.5 : 1.3;
   drawText(sheet, W, H, subtitle, titleX, 49, {
     scale: subtitleScale,
@@ -2039,7 +2039,7 @@ export function renderDiagnosticSheet(asset: CompiledAsset, opts: DiagnosticShee
     color: [240, 245, 250],
     tracking: 0.015,
   });
-  drawText(sheet, W, H, "TIDEFORGE 0.3.0  ·  DIAGNOSTIC VIEWS", titleX, 46, {
+  drawText(sheet, W, H, "TIDEFORGE 0.4.0  ·  DIAGNOSTIC VIEWS", titleX, 46, {
     scale: 1.5,
     color: [133, 152, 172],
     tracking: 0.08,

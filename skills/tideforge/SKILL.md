@@ -80,6 +80,7 @@ export default defineAsset({
 - Transform: `{ pos?: [x,y,z], rot?: [rx,ry,rz] /* radians */, scale?: number | [x,y,z], quat?: [x,y,z,w] }` — **not** `position`/`rotation`.
 - Primitives: `box({ size, bevel? })` · `cylinder({ radius | radiusTop/radiusBottom, height, segments?, cap? })` axis Y · `cone({ radius, height, segments? })` · `sphere({ radius?, widthSegments?, heightSegments? })` · `torus({ radius?, tube?, radialSegments?, tubularSegments?, arc? })` XZ · `lathe({ profile: [[r,y],...], segments?, cap? })` · `loft({ sections: [{ z, points }], cap?, smooth? })` · `tube({ points, radius, radialSegments?, closed?, caps? })` · `extrude({ points, depth })` · `flatFaces(faces, center)`, `flatGeometry`, `smoothNormals`.
 - Helpers: `transformGeometry(g, transform)` · `mergeGeometries([...])` · `quatFromEulerXYZ`, `quatMultiply`, `quatLookAt`, `TAU`, `DEG` · ops/rig: see `tideforge-recipe`.
+- v0.4.0 optional APIs: SDF/character/garment/gear kits, bake/LOD/collision, humanoid rig + clips — see `docs/API.md` and `examples/hero_operator.ts`.
 - Material: `{ color: "#rrggbb", roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps? }`. Textures: `wood | metal | fabric | stone | brick | concrete | rust | leather | paint | checker`. `maps:{albedo?,normal?,orm?,normalScale?}` = PBR maps.
 - `views: { hero: { eye: [x,y,z], target: [x,y,z], fov? } }` → glTF cameras + `./tideforge view --camera NAME`.
 
@@ -114,7 +115,6 @@ export default defineAsset({
 - Edit an approved asset: `./tideforge quick recipes/<name>.ts --out out/<name>_new --against out/<name>` → exit 1 = regression; fix it, then rebuild to `out/<name>`.
 - Only when asked: `./tideforge build recipes/<name>.ts --format all --preview all --report` · `./tideforge inspect <file>` · `./tideforge compare <old> <new>` · `./tideforge check <recipe>`.
 - `./tideforge skill <name>` prints one skill · `./tideforge skill --install` installs all 8 · `./tideforge mcp` starts the MCP server · `./tideforge learn` manages gated lessons · `./tideforge refs "<subject>"` fetches a labeled 2K sheet of 4 reference photos (`--again` = fresh batch).
-- Optional helpers: `tideforge-reference`, `tideforge-recipe`, `tideforge-materials`, `tideforge-look`, `tideforge-debug`, `tideforge-workflow`, `tideforge-mcp`.
 
 ## Final report (4 lines)
 

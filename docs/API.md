@@ -45,7 +45,7 @@ Tideforge is built for **realistic, textured PBR assets**, not flat-colored toys
 
 ## Assets
 
-- `defineAsset({ name, title?, description?, units?, background?, palette, budget?, views?, build })`
+- `defineAsset({ name, title?, description?, units?, background?, palette, budget?, views?, rig?, animations?, build })`
 - `name` must match `[a-zA-Z0-9_-]`.
 - Coordinates: **Y-up, metres, front = +Z**; feet on `y = 0`.
 - Part/group names must be unique across the whole asset.
@@ -68,6 +68,53 @@ Tideforge is built for **realistic, textured PBR assets**, not flat-colored toys
 Helpers: `mergeGeometries`, `transformGeometry`, `flatFaces`, `flatGeometry`, `smoothNormals`, `triangulatePolygon`.
 
 All built-in primitives author UVs (1 UV unit = 1 metre) and preserve them through `mergeGeometries`/`transformGeometry`. Custom geometry can use `ensureGeometryUv(g)`, `uvBox`, `uvPlanar`, `uvCylindrical`, `uvSpherical`, `uvTransform(g, { scale?, offset?, rotation? })`; `computeTangents(g)` returns Float32 `VEC4` tangents (unit xyz + handedness w, glTF convention, bitangent = `cross(N, T) * w`) for normal-mapped exports.
+
+## SDF sculpting
+
+Signed distance fields (`Sdf = (x, y, z) => number`, negative inside, metres) mesh to smooth indexed geometry with naive surface nets:
+
+```ts
+import { sdSphere, sdCapsule, sdBox, sdfSmoothUnion, sdfSmoothSubtract, sdfMesh } from "tideforge";
+
+const field = sdfSmoothSubtract(
+  sdfSmoothUnion(
+    sdSphere([0, 0.5, 0], 0.2),
+    sdCapsule([0, 0.5, 0], [0, 1.1, 0], 0.12, 0.08),
+    0.04,
+  ),
+  sdBox([0, 0.7, 0.16], [0.05, 0.05, 0.05], { round: 0.01 }),
+  0.02,
+);
+const mesh = sdfMesh(field, { min: [-0.35, 0, -0.35], max: [0.35, 1.3, 0.35], resolution: 48 });
+```
+
+- Primitives: `sdSphere(center, radius)`, `sdEllipsoid(center, radii, rot?)`, `sdCapsule(a, b, ra, rb?)`, `sdBox(center, half, { round?, rot? })`, `sdCylinder(center, radius, halfHeight, { round?, rot? })`, `sdTorus(center, major, minor, rot?)`, `sdPlane(point, normal)`.
+- Operators: `sdfUnion(...fns)`, `sdfSmoothUnion(a, b, k)`, `sdfSmoothIntersect(a, b, k)`, `sdfSmoothSubtract(a, b, k)`, `sdfOffset(fn, offset)`, `sdfOnion(fn, thickness)`, `sdfMirrorX(fn)`, `sdfDisplace(fn, amount | sdf)`, `sdfTransform(fn, transform)`.
+- `sdfMesh(sdf, { min, max, resolution?, iso?, project? })` — `resolution` is cells along the longest axis (`>= 4`, default 48) or `[nx, ny, nz]` (`2..256` per axis); grids are capped at 3M sample points. Output is indexed, smooth-shaded, with SDF-gradient normals and box-projected UVs in metres.
+
+## Characters, garments and gear kits
+
+```ts
+import {
+  humanoidBase, humanoidLandmarks, bodyRegionMask, garmentShell,
+  tacticalVest, materialPreset, part,
+} from "tideforge";
+
+const palette = { fabric: materialPreset("nylon", { color: "#65563d" }) };
+const base = humanoidBase({ pose: { torso: [0.1, 0.15, 0], handR: { wrist: [0.2, 1.1, 0.1], pole: [0.5, -0.3, -0.4] } } });
+const lm = base.landmarks;
+const jacket = garmentShell(base.body, {
+  offset: 0.013, thickness: 0.006,
+  keep: bodyRegionMask(lm, { sleeves: 0.88 }),
+  folds: { amplitude: 0.0036, frequency: 17, seed: 5 },
+});
+const vest = tacticalVest({ magPouches: 3, molleRows: 4 }).map((p) => part(`vest_${p.name}`, p.geometry, "fabric"));
+```
+
+- `humanoidLandmarks({ height?, armAngle?, pose? })` — canonical 1.8 m figure facing +Z (R = +X, L = -X); returns joints (`head`, `neckBase`, `pelvis`, `shoulderR/L`, `elbowR/L`, `wristR/L`, `hipR/L`, `kneeR/L`, `ankleR/L`, …) and attachment `frames` (`torso`, `head`, `handR/L`, `footR/L`, `thighR/L`, `kneeR/L`; each `{ pos, quat }`). `height` 0.4–3.5 m (default 1.8), `armAngle` 0–π/2 (default 0.72, A-pose).
+- `humanoidBase({ resolution?, headResolution?, handResolution?, footResolution?, hairResolution?, beard?, height?, armAngle?, pose? })` — SDF-sculpted posed world-space geometries `{ landmarks, head, body, hands, feet, eyes, irises, pupils, brows, hair, beard? }`. `pose` takes `torso`, `head`, FK `shoulderR/L`/`elbowR/L`/`wristR/L`, IK `handR/L: { wrist, pole?, wristEuler? }` (overrides FK for that arm), legs `hipR/L`/`kneeR/L`/`ankleR/L`, `root`. `applyPoseFrame(frame, p)`, `quatFromBasis(x, y, z)`, `quatFromTo(from, to)`, `quatAxisAngle(axis, angle)` help place items on frames.
+- Garments: `garmentShell(base, { offset?, thickness?, keep?, folds? })` offsets cloth along normals, cuts with a predicate, optionally solidifies with rim thickness; `bodyRegionMask(lm, { torso?, torsoHem?, sleeves?: number | false, legs?: number | false, excludeHead? })` follows the posed skeleton. Also `garmentTube({ profile: [{ y, rx, rz, cx?, cz? }], segments?, arcStart?, arcLength?, folds?, thickness?, capTop?, capBottom? })`, `garmentProfile(y0, y1, steps, radius, center?)`, `clothPanel({ width, height, segments?, taper?, curveRadius?, drape?, folds?, thickness?, origin? })`, `collar({ center?, rx?, rz?, height?, flare?, gap?, segments?, thickness?, folds? })`, `foldDisplacement(p, { amplitude?, frequency?, seed?, axis?, noise?, mask? })`.
+- Gear: `strap(points, opts?)`, `buckle(opts?)`, `zipper(points, opts?)`, `molleWebbing({ width, rows, columns?, ... })` return `Geometry`; kit builders return `KitPiece[]` (`{ name, geometry, material? }`): `magPouch`, `tacticalVest`, `tacticalBelt`, `helmet`, `backpack`, `rifle({ optic?: "holo" | "scope" | "iron", suppressor?, backupSights? })`, `kneePad`, `singleBoot`, `boots`. Kit `material` hints are palette keys (`fabric`, `polymer`, `gunmetal`, `leather`, `rubber`, `glass`, …); map them to your own palette entries.
 
 ## Nodes and transforms
 
@@ -103,6 +150,28 @@ build: () => [
 - `manifest.rig` summarizes bones, skinned parts, max influences and weight errors; `inspect` reports rig stats; diagnostics use `TF070`–`TF079`.
 - Static assets without `rig`/`skin`/`anchor` export byte-identically to v0.2.0.
 
+## Humanoid rig, animation clips and variations
+
+```ts
+import { defineAsset, humanoidLandmarks, humanoidBase, humanoidRig, humanoidClip, part } from "tideforge";
+
+const base = humanoidBase({ pose: { torso: [0.1, 0.15, 0], handR: { wrist: [0.2, 1.1, 0.1] } } });
+export default defineAsset({
+  name: "operator",
+  palette: { skin: { color: "#a97e60" } },
+  rig: humanoidRig(base.landmarks),
+  animations: [humanoidClip("idle"), humanoidClip("aim", { amplitude: 0.7 }), humanoidClip("walk")],
+  build: () => [part("body", base.body, "skin", {}, { skin: true })],
+});
+```
+
+- `humanoidRig(lm, { root?, arms?, legs? })` — 18-bone rig from `humanoidLandmarks()` (rest pose = landmarks, so it works for the A-pose or any solved dynamic pose): `root, pelvis, spine, chest, neck, head, upperArmR/L, forearmR/L, handR/L, thighR/L, shinR/L, footR/L`. `root: false` drops the root bone, `arms: false` / `legs: false` trim those chains. Pair with `{ skin: true }` for automatic weights.
+- `humanoidClip(kind: "idle" | "aim" | "walk", { duration?, amplitude? })` — ready-made looping `AnimationSpec`; default durations idle 2.4 s, aim 1.8 s, walk 1.0 s; `amplitude` default 1 (`>= 0`) scales motion. Rotation keys are additive Euler deltas on the rest pose; `walk` also adds a pelvis translation bob.
+- Top-level `animations: AnimationSpec[]` in `defineAsset` requires a `rig`. `AnimationSpec = { name, duration, loop?, tracks: [{ bone, path?: "rotation" | "translation", keys: [{ t, rot?, pos? }] }] }`: unique clip names, duration `> 0` seconds, non-empty tracks/keys, ascending key times within `0..duration`, existing bone names, and only `rotation` (Euler XYZ radians additive delta) or `translation` (metres) tracks.
+- Clips export in glTF/GLB as `animations` with LINEAR samplers targeting rig bone nodes (rotation VEC4 quaternions, translation VEC3). Preview renders show the rest pose or the `rig.pose` override, not animated playback; `loop` is clip metadata, not a glTF field.
+- `sampleClip(clip, time)` returns `Record<bone, Vec3>` rotation deltas (time clamped to `0..duration`, linear interpolation, translation tracks ignored); `samplePoseClip(clip, time)` returns `HumanoidPose` field deltas (`upperArmR→shoulderR`, `thighR→hipR`, `spine`/`chest→torso`, …) for `humanoidLandmarks({ pose: { ...basePose, ...deltas } })`. `applyClipPose(rig, clip, time)` returns a copy of the rig with those solver pose fields merged into `pose`; merge that `pose` into `humanoidLandmarks({ pose: { ...basePose, ...applied.pose } })` rather than assigning it directly as asset `rig` (asset `rig.pose` is keyed by bone names).
+- `seededRandom(seed)` returns a deterministic mulberry32 `() => 0..1`. `humanoidVariation(seed, { base?, amplitude?, heightRange? })` returns `{ name: "variant_<seed>", seed, height, pose, palette: { skin, cloth, gear } }`: jittered pose (`amplitude` 0..1, default 0.35), height around the 1.8 m baseline (`heightRange` default `[0.94, 1.06]`) and suggested hex colours for `humanoidLandmarks({ height })` / palette picks.
+
 ## Shape ops, deformers and sweeps
 
 All operations take a `Geometry`, never mutate the input and return a fresh `Geometry` with valid UVs and unit normals (stale tangents are dropped; normal-mapped exports recompute them):
@@ -121,7 +190,7 @@ All operations take a `Geometry`, never mutate the input and return a fresh `Geo
 
 ## Materials
 
-`{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps?, mapSize? }`
+`{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps?, mapSize?, baked? }`
 
 - Texture kinds: `"wood" | "metal" | "fabric" | "stone" | "brick" | "concrete" | "rust" | "leather" | "paint" | "skin" | "nylon" | "ripstop" | "denim" | "rubber" | "camo" | "checker"` (`checker` is for diagnostics).
 - Material presets: `materialPreset(name, overrides?)` returns a fresh ready-to-use material; names are `skin`, `skinDark`, `nylon`, `ripstop`, `camo` (multi-zone woodland albedo from `camo` albedo map), `denim`, `leather`, `leatherBlack`, `rubber`, `polymer`, `gunmetal`, `steel`, `brass`, `wornMetal`, `glass`, `canvas`, `mud`. `MATERIAL_PRESETS` / `MATERIAL_PRESET_NAMES` expose the library; presets resolve and dedupe like inline palette objects.
@@ -131,8 +200,30 @@ All operations take a `Geometry`, never mutate the input and return a fresh `Geo
   - `normal` → `normalTexture` (tangent space, OpenGL/glTF +Y-up green, `normalScale`); meshes for normal-mapped materials export `TANGENT` (`VEC4`) alongside `TEXCOORD_0`.
   - `orm` → one packed texture used as both `occlusionTexture` and `metallicRoughnessTexture` (R ambient occlusion, G roughness, B metallic); `metallicFactor`/`roughnessFactor` are set to 1 when ORM is present. ORM is not applied to the legacy `texture`-only path.
   - PNGs are embedded in GLB/glTF and written as sidecar PNGs for `obj` export (`vt` coords, `f v/vt/vn`, MTL `map_Kd`/`norm`/`map_Pr`). Textures are deduplicated per kind + channel + size, so reusing kinds keeps files small.
+- `baked: { size, albedo?, normal?, orm? }`: pre-baked RGBA maps (from `bakeMaps()`) that win per channel over `maps`/`texture` in GLB/glTF, OBJ sidecars and previews.
 - Palette entries are referenced by key from `part(...)`; unused palette keys are reported by `inspect` (`TF042`).
 - Alpha (`alpha < 1`, exported as `BLEND`) is for glass/water/fx only; pair with `doubleSided: true` for glass. Emissive materials use `emissive` + `emissiveStrength` (0.5–1.5).
+
+## Auto-UV, baking, LODs and collision
+
+```ts
+import { unwrapAtlas, bakeMaps, lodChain, collisionProxy, decimateGeometry } from "tideforge";
+
+const low = unwrapAtlas(decimateGeometry(high, { ratio: 0.35 }), { size: 512, padding: 4 }).geometry;
+const bake = bakeMaps(low, high, {
+  size: 512, padding: 4, cage: 0.012, aoSamples: 6,
+  color: "#262b30", pattern: "metal", roughness: 0.5, metallic: 0.28,
+});
+// palette entry: shell: { color: "#ffffff", baked: bake } → part("shell", low, "shell")
+const lods = lodChain(high, { ratios: [0.5, 0.25] }); // [source, lod1, lod2]
+const proxy = collisionProxy(high, "capsule");        // "hull" | "box" | "sphere" | "capsule"
+```
+
+- `unwrapAtlas(g, { size?, padding? })` — 6-way box-projection charts at true metric scale packed into one non-overlapping atlas; `size` power of two 64–4096 (default 512), `padding` 0–64 px (default 4). Returns `{ geometry, atlasSize, charts, occupancy, texelDensity }`; the geometry has duplicated seam vertices, packed `0..1` UVs and tangents.
+- `bakeMaps(low, high, opts?)` — deterministic high→low bake; `low` needs `0..1` UVs (run `unwrapAtlas` first). Options: `size` 256|512|1024|2048 (default 256), `padding` 0–32 (default 4), `cage` half cage height in metres (default 0.02), `aoSamples` 0–64 (default 6; 0 disables AO), `aoDistance` metres (default 0.2), `color` base sRGB colour (default `"#8a8a8a"`), `pattern` TextureKind, `patternScale` tiles/m (default 6), `patternStrength` 0–1 (default 0.35), `roughness` (default 0.7), `metallic` (default 0), `detail(p, n, lowP, lowN) => [r, g, b]` (0–255). Returns raw RGBA arrays `{ size, albedo, normal, orm, coverage, hitRate }` (sRGB albedo, OpenGL +Y normal, glTF ORM). `bakedPng(baked, "albedo" | "normal" | "orm")` encodes one channel to PNG; `buildBvh(g)` / `raycastBvh(bvh, origin, dir, tMax?)` expose the raycasts used by baking.
+- `lodChain(g, { ratios?, minTriangles? })` — returns `[source, lod1, lod2, …]` decimated to `ratios` of source triangles (each in `(0, 1)`, default `[0.5, 0.25]`), floored at `minTriangles` (default 64); non-shrinking steps are skipped.
+- `convexHull(points | geometry, { tolerance?, maxPoints? })` — flat-shaded indexed convex hull with UVs and tangents (needs ≥ 4 non-coplanar points; `maxPoints` default 400). `collisionProxy(geometry, shape = "hull")` builds a bounding `hull`, `box`, `sphere` or upright `capsule` solid proxy.
+- Preview naming rule: parts under a group named `lod`/`lods`/`collision` or named `*_lodN` / `col_*` stay in the GLB but are skipped by CPU previews. Baked maps wire albedo → `baseColorTexture`, normal → `normalTexture` (with tangents), ORM → `occlusionTexture` + `metallicRoughnessTexture`.
 
 ## Views and cameras
 
@@ -148,8 +239,10 @@ Code default: 40,000 tris / 2,000,000 GLB bytes / 400 parts. Set an explicit `bu
 
 ## Honest limits
 
-- Textures and PBR maps are procedurally generated by Tideforge and deterministic across runtimes; recipes cannot load external image files yet. There is no unwrap, texture atlas or bake pipeline — UVs come from the primitives, UV helpers, shape ops or custom geometry. Previews sample the same authored UVs and generated maps as the GLB.
-- Rigging covers rest-pose skeletons, auto/rigid skin weights and glTF skins; keyframe animation, morph targets, IK and LOD generation are not in this release.
+- Textures and PBR maps are procedurally generated by Tideforge and deterministic across runtimes, or baked in code from your own geometry via `bakeMaps()`; recipes still cannot load external image files. UVs come from the primitives, UV helpers, shape ops or custom geometry; `unwrapAtlas()` adds a generated 6-way box-projection unwrap for baking, not a seam/relax UV editor.
+- Rigging covers rest-pose skeletons, auto/rigid skin weights, glTF skins and glTF rotation/translation animation clips (`humanoidClip` idle/aim/walk or custom `animations`); there are no morph targets, scale tracks, animation state machines/blending or runtime playback. Previews show the rest pose or `rig.pose` override, not animation playback.
+- LODs (`lodChain`) and collision proxies (`collisionProxy`) are generated geometry exported in the GLB under your naming; there is no automatic impostor/billboard LOD, physics-engine integration, mesh/texture compression (Draco/KTX2) or adaptive tessellation. There is no level/environment authoring or explorable scene system.
+- The character layer is a code-driven humanoid toolkit (SDF base, FK/IK posing, garment/gear generators), not a general sculpting suite; `humanoidRig()` targets the built-in landmark skeleton and its clips target those 18 bones.
 - The preview renderer uses a fixed studio rig (three lights, hemisphere ambient, fake environment reflection, SSAO, soft ground shadow); it does not use the recipe texture as an HDRI or render global illumination.
 - Final photorealism depends on recipe quality and the engine's lighting; the GLB is standard glTF 2.0 metallic-roughness PBR with UVs/tangents and works in Blender, Godot, three.js and other PBR viewers.
 
