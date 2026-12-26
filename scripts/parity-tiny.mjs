@@ -535,6 +535,28 @@ check("build rigged_dummy --preview views: GLB + manifest byte-identical, skinne
   ].join(", ") + ` (${t.ms.toFixed(0)} ms)`;
 });
 
+// 8c) v0.4 pipeline fixture: SDF sculpt + garment + humanoid rig/clips + unwrap/bake + LOD + collision
+check("v4_pipeline: check JSON + GLB + manifest byte-identical, baked/skinned preview pixel-identical", () => {
+  const fixture = "tests/fixtures/v4_pipeline.ts";
+  const nodeOut = path.join(work, "v4-node");
+  const tinyOut = path.join(work, "v4-tiny");
+  const args = ["build", fixture, "--preview", "views", "--views-size", "512", "--fast", "--out"];
+  const n = runNode([...args, nodeOut]);
+  expect(n.status === 0, `node build failed: ${n.stderr}`);
+  const t = runTiny([...args, tinyOut]);
+  expect(t.status === 0, `tiny build failed: ${t.stderr}`);
+  const nc = runNode(["check", fixture, "--json"]);
+  const tc = runTiny(["check", fixture, "--json"]);
+  expect(nc.status === 0, `node check failed: ${nc.stderr}`);
+  expect(tc.status === 0, `tiny check failed: ${tc.stderr}`);
+  return [
+    sameText(nc.stdout, tc.stdout, "v4 check JSON"),
+    sameFile(path.join(nodeOut, "v4_pipeline.glb"), path.join(tinyOut, "v4_pipeline.glb")),
+    sameFile(path.join(nodeOut, "manifest.json"), path.join(tinyOut, "manifest.json")),
+    samePixels(path.join(nodeOut, "views.png"), path.join(tinyOut, "views.png")),
+  ].join(", ") + ` (${t.ms.toFixed(0)} ms)`;
+});
+
 // 9) skill output
 check("skill list + skill tideforge text identical", () => {
   const a = sameText(runNode(["skill"]).stdout, runTiny(["skill"]).stdout, "skill list");

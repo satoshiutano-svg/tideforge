@@ -244,7 +244,7 @@ node --test tests/*.test.ts
 npm run skills:sync                         # after editing any skills/<name>/SKILL.md
 npm run textures:sync                       # after editing texturePattern or encodePng
 npm run binary                              # → dist/tideforge (~3 MB, clean-env smoke)
-npm run parity -- --gates                   # 17 Node ↔ tiny parity checks + 4 gates (size/speed)
+npm run parity -- --gates                   # 18 Node ↔ tiny parity checks + 4 gates (size/speed)
 git tag v0.2.0 && git push origin v0.2.0    # publishes the 4 binaries + SHA256SUMS release (maintainers)
 
 node src/cli.ts build recipes/sloop_hull.ts --format all --preview all --report
