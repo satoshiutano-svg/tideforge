@@ -21,24 +21,25 @@ One self-contained recipe → realistic, textured **GLB** (plus glTF, OBJ, STL, 
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 ![Single binary](https://img.shields.io/badge/single_binary-~3_MB-blueviolet.svg)
 
-<img src="docs/media/turntable.gif" width="420" alt="360° turntable of the 72-part sloop hull built from one TypeScript recipe">
-
-<sub>The 72-part sloop hull from `recipes/sloop_hull.ts`, built and rendered by Tideforge's own CPU renderer.</sub>
+<p align="center">
+  <img src="docs/media/m1-abrams.gif" width="520" alt="360° turntable of the M1 Abrams tank built from one TypeScript recipe">
+  <br><sub>M1 Abrams tank from <code>recipes/m1_abrams.ts</code> — 72-frame turntable (5° per frame, ~9.4 s per turn), built and rendered by Tideforge's own CPU renderer.</sub>
+</p>
 
 </div>
 
 <p align="center">
-  <img src="docs/media/bench.png" width="300" alt="Teak and wrought-iron garden bench render">
+  <img src="docs/media/grand-castle.png" width="300" alt="Grand medieval royal castle render with keep, curtain walls, towers and drawbridge">
   &nbsp;&nbsp;
-  <img src="docs/media/car.png" width="300" alt="Orange wedge supercar render built from one TypeScript recipe with textured PBR materials">
-  <br><sub>Garden bench <code>examples/garden_bench.ts</code> &nbsp;·&nbsp; Wedge supercar <code>examples/lambo_gt.ts</code></sub>
+  <img src="docs/media/cafe-racer.png" width="300" alt="Café racer motorcycle render">
+  <br><sub>Grand medieval royal castle <code>recipes/grand_castle.ts</code> &nbsp;·&nbsp; Café racer <code>recipes/cafe_racer.ts</code></sub>
 </p>
 
 <p align="center">
-  <img src="docs/media/gear-mannequin.png" width="300" alt="SDF-sculpted infantry gear mannequin render">
+  <img src="docs/media/f22-raptor.png" width="300" alt="F-22 Raptor fighter jet render">
   &nbsp;&nbsp;
-  <img src="docs/media/hero-operator.png" width="300" alt="Rigged hero operator with baked helmet maps, LODs and collision proxies">
-  <br><sub>Gear mannequin <code>examples/gear_mannequin.ts</code> &nbsp;·&nbsp; Hero operator <code>examples/hero_operator.ts</code> — SDF character + gear kits, baked maps, rig + clips, LODs and collision proxies</sub>
+  <img src="docs/media/lighthouse.png" width="300" alt="Red-and-white harbour lighthouse on a stone caisson render">
+  <br><sub>F-22 Raptor <code>recipes/f22_raptor.ts</code> &nbsp;·&nbsp; Harbour lighthouse <code>recipes/lighthouse.ts</code> — all five are in <a href="docs/GALLERY.md">docs/GALLERY.md</a></sub>
 </p>
 
 ---
@@ -109,7 +110,7 @@ npm run binary                                  # → dist/tideforge (~3 MB, no 
 
 - Full command, binary, MCP and skills reference: [`docs/CLI.md`](docs/CLI.md)
 - Recipe API, materials, realism guidelines and budgets: [`docs/API.md`](docs/API.md)
-- More renders (sloop hull, storm lantern, bench, supercar, hero operator, gear mannequin): [`docs/GALLERY.md`](docs/GALLERY.md)
+- More renders (M1 Abrams turntable, grand castle, café racer, F-22 Raptor, lighthouse): [`docs/GALLERY.md`](docs/GALLERY.md)
 
 ## Good to know
 

@@ -219,6 +219,11 @@ scripts/sync-skills.mjs    regenerates src/skills-data.ts from skills/*/SKILL.md
 scripts/sync-textures.mjs  regenerates src/texture-data.ts from texturePattern + encodePng
 skills/            8 focused agent skills (front door skills/tideforge/SKILL.md), embedded byte-identically in src/skills-data.ts
 recipes/sloop_hull.ts      full proof asset (72 parts, 6,354 tris, 12 materials)
+recipes/m1_abrams.ts       showcase: M1 Abrams main battle tank (37,396 tris, 256 parts)
+recipes/grand_castle.ts    showcase: grand medieval royal castle (37,052 tris, 69 parts)
+recipes/cafe_racer.ts      showcase: café racer motorcycle (29,248 tris, 192 parts)
+recipes/f22_raptor.ts      showcase: F-22 Raptor fighter jet (9,064 tris, 150 parts)
+recipes/lighthouse.ts      showcase: harbour lighthouse (13,032 tris, 43 parts)
 examples/lantern.ts        hero storm lantern prop with PBR maps, wire cage, louvered vent hood and camera presets
 examples/garden_bench.ts   furniture with merged slats + iron frame
 examples/lambo_gt.ts       vehicle: 92-part wedge supercar, loft body, glass canopy, merged wheels
@@ -227,7 +232,7 @@ examples/hero_operator.ts  full v0.4.0 pipeline: rigged SDF hero, baked helmet m
 docs/CLI.md        this file
 docs/API.md        recipe API reference
 docs/GALLERY.md    full render gallery (linked from README)
-docs/media/        renders (car, bench, lantern, sloop views/hero/sheet/diagnostics, gear-mannequin, hero-operator, turntable GIF)
+docs/media/        showcase renders (m1-abrams.gif turntable + grand-castle, cafe-racer, f22-raptor, lighthouse hero tiles)
 licenses/Lato-OFL.txt      license for the embedded preview font
 tests/unit.test.ts         core/geometry/scene/formats/checks/render/camera/recipe tests
 tests/pipeline.test.ts     loader, build extras, formats round-trip, compare, gremlins, ASCII/diag, texture drift
