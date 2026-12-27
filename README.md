@@ -50,12 +50,9 @@ Describe the asset; the AI does the rest. Pick one of two free paths.
 
 ### Path A — AI agent (Claude Code, Codex, OpenCode, or any agent with a terminal)
 
-1. Expand **Agent prompt** below and click its copy icon (top-right of the block).
+1. Click the **copy** button on the prompt block below.
 2. Replace the last line with your asset.
 3. Paste it into your agent. It detects your OS, downloads the right binary, builds, renders and shows you the result.
-
-<details>
-<summary><b>Agent prompt</b> — click to expand &amp; copy</summary>
 
 ```text
 Set up Tideforge (procedural 3D asset builder) from https://github.com/satoshiutano-svg/tideforge and use it to build a realistic, production-quality 3D asset for me.
@@ -72,17 +69,12 @@ Build a convincing, textured PBR model with realistic proportions, bevels, layer
 My asset: <describe your asset here>
 ```
 
-</details>
-
 ### Path B — Gemini, free (no agent, no install)
 
 1. Download [`tideforge-linux-x64`](https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64) — the Linux binary that runs inside Gemini's sandbox.
 2. Open a new Gemini chat (free tier) and upload the binary.
-3. Expand **Gemini prompt** below, click its copy icon, replace the asset line and send.
+3. Click the **copy** button on the prompt block below, replace the asset line and send.
 4. Gemini makes 2 reference images → you pick A or B → it asks 5 quick questions → it returns the `.ts` recipe, the `.glb` model and 2048 px renders.
-
-<details>
-<summary><b>Gemini prompt</b> — click to expand &amp; copy</summary>
 
 ```text
 You are a senior 3D artist and technical artist. Build ONE photoreal, showcase-quality 3D asset for me with Tideforge — a zero-dependency procedural 3D builder that turns one TypeScript recipe into a textured GLB model plus CPU renders. Follow the three phases in order and do not skip ahead.
@@ -135,8 +127,6 @@ QUALITY BAR (every point must be true)
 - Rich detail inside the budget: use the allowed triangles and parts — bevels, seams, hinges, handles, ribs, panes, bolts, cables, props.
 - Honest reporting: never claim a render or check passed unless you actually ran it and looked at the image.
 ```
-
-</details>
 
 Prefer files? [`PROMPT.txt`](PROMPT.txt) · [`GEMINI.txt`](GEMINI.txt)
 
