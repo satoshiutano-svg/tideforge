@@ -77,7 +77,7 @@ export default defineAsset({
 - Primitives: `box`, `cylinder`, `cone`, `sphere`, `torus`, `lathe`, `loft`, `tube`, `extrude`, `flatFaces`, `flatGeometry`, `smoothNormals` (args: chooser above + `tideforge-recipe`).
 - Helpers: `transformGeometry(g, tf)` · `mergeGeometries([...])` · `quatFromEulerXYZ`, `quatMultiply`, `quatLookAt`, `TAU`, `DEG` · ops `mirrorGeometry`, `arrayGeometry`, `solidifyGeometry`, `weldGeometry`, `subdivideGeometry`, `decimateGeometry`, `booleanGeometry`, `bend/twist/taper/shearGeometry`, `sweepCurve`.
 - Material: `{ color, roughness?, metallic?, alpha?, emissive?, emissiveStrength?, doubleSided?, texture?, maps?, mapSize?, baked? }`; maps/bake/presets: `tideforge-materials`.
-- v0.4.0 (SDF, humanoid, kits, bake, LOD, collision, clips): **Hero pipeline** + `tideforge-recipe`.
+- v0.4 (SDF, humanoid, kits, bake, LOD, collision, clips): **Hero pipeline** + `tideforge-recipe`.
 - `views: { hero: { eye, target, fov? } }` → glTF cameras + `./tideforge view --camera NAME`.
 
 ## Hero pipeline (characters, outfits, baked gear, rig + clips)

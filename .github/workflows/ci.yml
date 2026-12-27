@@ -18,8 +18,8 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       - run: node --test tests/*.test.ts
-      - run: node src/cli.ts check recipes/sloop_hull.ts
-      - run: node src/cli.ts build examples/lantern.ts --ascii
+      - run: node src/cli.ts check recipes/lighthouse.ts
+      - run: node src/cli.ts build recipes/lighthouse.ts --ascii
 
   binary:
     name: binary (${{ matrix.name }})

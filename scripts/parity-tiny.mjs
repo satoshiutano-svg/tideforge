@@ -5,7 +5,7 @@
 // Silicon, tight numeric tolerance on Windows and Intel macOS where system libm and V8
 // differ in the last float bit; preview PNGs pixel-identical), CLI commands, spawned
 // preview workers and MCP over stdio.
-// --gates also enforces the Phase F speed gates (check <=1s, build <=2s, view <=5s).
+// --gates also enforces the speed gates (check <=3s, build <=4s, view <=12s).
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -430,53 +430,53 @@ function sameCheckJson(a, b) {
   return ba === bb ? `check JSON identical (${b.length} chars)` : `check JSON tolerant match (glbBytes ${ba} vs ${bb})`;
 }
 
-// 2) check --json (sloop gate)
+// 2) check --json (lighthouse gate)
 let checkMs = null;
-check("check recipes/sloop_hull.ts --json", () => {
-  const n = runNode(["check", "recipes/sloop_hull.ts", "--json"]);
-  const t = runTiny(["check", "recipes/sloop_hull.ts", "--json"]);
+check("check recipes/lighthouse.ts --json", () => {
+  const n = runNode(["check", "recipes/lighthouse.ts", "--json"]);
+  const t = runTiny(["check", "recipes/lighthouse.ts", "--json"]);
   expect(t.status === 0, `tiny exit ${t.status}: ${t.stderr}`);
   checkMs = t.ms;
   const same = FLOAT_TOLERANT ? sameCheckJson(n.stdout, t.stdout) : sameText(n.stdout, t.stdout, "check JSON");
   return same + ` (${t.ms.toFixed(0)} ms)`;
 });
 
-// 3) Default build (sloop gate): GLB + manifest byte-identical
+// 3) Default build (lighthouse gate): GLB + manifest byte-identical
 let buildMs = null;
-check("build sloop: GLB + manifest byte-identical", () => {
-  const nodeOut = path.join(work, "sloop-node");
-  const tinyOut = path.join(work, "sloop-tiny");
-  const n = runNode(["build", "recipes/sloop_hull.ts", "--out", nodeOut]);
+check("build lighthouse: GLB + manifest byte-identical", () => {
+  const nodeOut = path.join(work, "lighthouse-node");
+  const tinyOut = path.join(work, "lighthouse-tiny");
+  const n = runNode(["build", "recipes/lighthouse.ts", "--out", nodeOut]);
   expect(n.status === 0, `node build failed: ${n.stderr}`);
-  const t = runTiny(["build", "recipes/sloop_hull.ts", "--out", tinyOut]);
+  const t = runTiny(["build", "recipes/lighthouse.ts", "--out", tinyOut]);
   expect(t.status === 0, `tiny build failed: ${t.stderr}`);
   buildMs = t.ms;
-  const parts = [sameFile(path.join(nodeOut, "sloop_hull.glb"), path.join(tinyOut, "sloop_hull.glb")), sameFile(path.join(nodeOut, "manifest.json"), path.join(tinyOut, "manifest.json"))];
+  const parts = [sameFile(path.join(nodeOut, "lighthouse.glb"), path.join(tinyOut, "lighthouse.glb")), sameFile(path.join(nodeOut, "manifest.json"), path.join(tinyOut, "manifest.json"))];
   return parts.join(", ") + ` (${t.ms.toFixed(0)} ms)`;
 });
 
-// 4) All formats (lantern): every output byte-identical
-const lanternNodeOut = path.join(work, "lantern-node");
-const lanternTinyOut = path.join(work, "lantern-tiny");
-check("build lantern --format all: 5 formats + manifest byte-identical", () => {
-  const n = runNode(["build", "examples/lantern.ts", "--format", "all", "--out", lanternNodeOut]);
+// 4) All formats (lighthouse): every output byte-identical
+const lighthouseNodeOut = path.join(work, "lighthouse-node");
+const lighthouseTinyOut = path.join(work, "lighthouse-tiny");
+check("build lighthouse --format all: 5 formats + manifest byte-identical", () => {
+  const n = runNode(["build", "recipes/lighthouse.ts", "--format", "all", "--out", lighthouseNodeOut]);
   expect(n.status === 0, `node build failed: ${n.stderr}`);
-  const t = runTiny(["build", "examples/lantern.ts", "--format", "all", "--out", lanternTinyOut]);
+  const t = runTiny(["build", "recipes/lighthouse.ts", "--format", "all", "--out", lighthouseTinyOut]);
   expect(t.status === 0, `tiny build failed: ${t.stderr}`);
-  const files = ["lantern.glb", "lantern.gltf", "lantern.obj", "lantern.stl", "lantern.ply", "manifest.json"];
-  return files.map((f) => sameFile(path.join(lanternNodeOut, f), path.join(lanternTinyOut, f))).join(", ");
+  const files = ["lighthouse.glb", "lighthouse.gltf", "lighthouse.obj", "lighthouse.stl", "lighthouse.ply", "manifest.json"];
+  return files.map((f) => sameFile(path.join(lighthouseNodeOut, f), path.join(lighthouseTinyOut, f))).join(", ");
 });
 
 // 5) All previews via spawned workers (parallel)
 const previewNodeOut = path.join(work, "preview-node");
 const previewTinyOut = path.join(work, "preview-tiny");
-check("build lantern --preview all --fast (spawned workers): formats identical + previews pixel-identical", () => {
-  const args = ["build", "examples/lantern.ts", "--format", "all", "--preview", "all", "--views-size", "512", "--hero-size", "512", "--sheet-tile", "280x200", "--fast"];
+check("build lighthouse --preview all --fast (spawned workers): formats identical + previews pixel-identical", () => {
+  const args = ["build", "recipes/lighthouse.ts", "--format", "all", "--preview", "all", "--views-size", "512", "--hero-size", "512", "--sheet-tile", "280x200", "--fast"];
   const n = runNode([...args, "--out", previewNodeOut]);
   expect(n.status === 0, `node build failed: ${n.stderr}`);
   const t = runTiny([...args, "--out", previewTinyOut]);
   expect(t.status === 0, `tiny build failed: ${t.stderr}`);
-  for (const f of ["lantern.glb", "manifest.json"]) sameFile(path.join(previewNodeOut, f), path.join(previewTinyOut, f));
+  for (const f of ["lighthouse.glb", "manifest.json"]) sameFile(path.join(previewNodeOut, f), path.join(previewTinyOut, f));
   const pngs = ["views.png", "hero.png", "sheet.png", "diagnostics.png"];
   const details = pngs.map((f) => `${f} ${samePixels(path.join(previewNodeOut, f), path.join(previewTinyOut, f))}`);
   return details.join("; ") + ` (${t.ms.toFixed(0)} ms)`;
@@ -485,7 +485,7 @@ check("build lantern --preview all --fast (spawned workers): formats identical +
 // 6) Parallel workers match serial rendering
 check("preview views: spawned parallel workers == serial (pixel-identical)", () => {
   const serialOut = path.join(work, "views-serial");
-  const t = runTiny(["build", "examples/lantern.ts", "--preview", "views", "--views-size", "512", "--fast", "--out", serialOut], {
+  const t = runTiny(["build", "recipes/lighthouse.ts", "--preview", "views", "--views-size", "512", "--fast", "--out", serialOut], {
     env: { TIDEFORGE_SERIAL_PREVIEWS: "1" },
   });
   expect(t.status === 0, `serial build failed: ${t.stderr}`);
@@ -494,32 +494,18 @@ check("preview views: spawned parallel workers == serial (pixel-identical)", () 
 
 // 7) view command (single angle) - gate timing + pixel parity
 let viewMs = null;
-check("view examples/lantern.ts --size 256 --fast: pixel-identical", () => {
+check("view recipes/lighthouse.ts --size 256 --fast: pixel-identical", () => {
   const nodeOut = path.join(work, "view-node");
   const tinyOut = path.join(work, "view-tiny");
-  const n = runNode(["view", "examples/lantern.ts", "--size", "256", "--fast", "--out", nodeOut]);
+  const n = runNode(["view", "recipes/lighthouse.ts", "--size", "256", "--fast", "--out", nodeOut]);
   expect(n.status === 0, `node view failed: ${n.stderr}`);
-  const t = runTiny(["view", "examples/lantern.ts", "--size", "256", "--fast", "--out", tinyOut]);
+  const t = runTiny(["view", "recipes/lighthouse.ts", "--size", "256", "--fast", "--out", tinyOut]);
   expect(t.status === 0, `tiny view failed: ${t.stderr}`);
   viewMs = t.ms;
   return samePixels(onlyFile(nodeOut, ".png"), onlyFile(tinyOut, ".png")) + ` (${t.ms.toFixed(0)} ms)`;
 });
 
-// 8) second example build (garden bench)
-check("build garden_bench: GLB + manifest byte-identical", () => {
-  const nodeOut = path.join(work, "bench-node");
-  const tinyOut = path.join(work, "bench-tiny");
-  const n = runNode(["build", "examples/garden_bench.ts", "--out", nodeOut]);
-  expect(n.status === 0, `node build failed: ${n.stderr}`);
-  const t = runTiny(["build", "examples/garden_bench.ts", "--out", tinyOut]);
-  expect(t.status === 0, `tiny build failed: ${t.stderr}`);
-  return [
-    sameFile(path.join(nodeOut, "garden_bench.glb"), path.join(tinyOut, "garden_bench.glb")),
-    sameFile(path.join(nodeOut, "manifest.json"), path.join(tinyOut, "manifest.json")),
-  ].join(", ");
-});
-
-// 8b) Wave 1 example: rig/skin, anchors, shape ops + deformers (export + skinned preview)
+// 8) Wave 1 example: rig/skin, anchors, shape ops + deformers (export + skinned preview)
 check("build rigged_dummy --preview views: GLB + manifest byte-identical, skinned preview pixel-identical", () => {
   const args = ["build", "tests/fixtures/rigged_dummy.ts", "--preview", "views", "--views-size", "512", "--fast", "--out"];
   const nodeOut = path.join(work, "dummy-node");
@@ -535,7 +521,7 @@ check("build rigged_dummy --preview views: GLB + manifest byte-identical, skinne
   ].join(", ") + ` (${t.ms.toFixed(0)} ms)`;
 });
 
-// 8c) v0.4 pipeline fixture: SDF sculpt + garment + humanoid rig/clips + unwrap/bake + LOD + collision
+// 9) v0.4 pipeline fixture: SDF sculpt + garment + humanoid rig/clips + unwrap/bake + LOD + collision
 check("v4_pipeline: check JSON + GLB + manifest byte-identical, baked/skinned preview pixel-identical", () => {
   const fixture = "tests/fixtures/v4_pipeline.ts";
   const nodeOut = path.join(work, "v4-node");
@@ -557,7 +543,7 @@ check("v4_pipeline: check JSON + GLB + manifest byte-identical, baked/skinned pr
   ].join(", ") + ` (${t.ms.toFixed(0)} ms)`;
 });
 
-// 9) skill output
+// 10) skill output
 check("skill list + skill tideforge text identical", () => {
   const a = sameText(runNode(["skill"]).stdout, runTiny(["skill"]).stdout, "skill list");
   const b = sameText(runNode(["skill", "tideforge"]).stdout, runTiny(["skill", "tideforge"]).stdout, "skill tideforge");
@@ -579,24 +565,24 @@ check("new: scaffolded template recipe identical", () => {
   return sameText(norm(n.stdout, nodeOut), norm(t.stdout, tinyOut), "new output");
 });
 
-// 10) inspect --json
-check("inspect lantern.glb --json identical", () => {
-  const file = path.join(lanternTinyOut, "lantern.glb");
+// 11) inspect --json
+check("inspect lighthouse.glb --json identical", () => {
+  const file = path.join(lighthouseTinyOut, "lighthouse.glb");
   const n = runNode(["inspect", file, "--json"]);
   const t = runTiny(["inspect", file, "--json"]);
   expect(t.status === 0, `tiny inspect failed: ${t.stderr}`);
   return sameText(n.stdout, t.stdout, "inspect JSON");
 });
 
-// 11) compare --json
+// 12) compare --json
 check("compare node vs tiny build dirs --json identical (no deltas)", () => {
-  const n = runNode(["compare", path.join(lanternNodeOut, "manifest.json"), path.join(lanternTinyOut, "manifest.json"), "--json"]);
-  const t = runTiny(["compare", path.join(lanternNodeOut, "manifest.json"), path.join(lanternTinyOut, "manifest.json"), "--json"]);
+  const n = runNode(["compare", path.join(lighthouseNodeOut, "manifest.json"), path.join(lighthouseTinyOut, "manifest.json"), "--json"]);
+  const t = runTiny(["compare", path.join(lighthouseNodeOut, "manifest.json"), path.join(lighthouseTinyOut, "manifest.json"), "--json"]);
   expect(t.status === 0, `tiny compare failed: ${t.stderr}`);
   return sameText(n.stdout, t.stdout, "compare JSON");
 });
 
-// 12) learn list with a shared empty lessons dir
+// 13) learn list with a shared empty lessons dir
 check("learn list identical", () => {
   const env = { TIDEFORGE_HOME: lessonsDir };
   const n = runNode(["learn", "list"], { env });
@@ -605,13 +591,13 @@ check("learn list identical", () => {
   return sameText(n.stdout, t.stdout, "learn list");
 });
 
-// 13) mcp over stdio (readline path)
+// 14) mcp over stdio (readline path)
 check("mcp stdio: initialize + tools/list + tideforge_check identical", () => {
   const input = [
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "parity", version: "1" } } }),
     JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
     JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
-    JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "tideforge_check", arguments: { recipe: "examples/lantern.ts" } } }),
+    JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "tideforge_check", arguments: { recipe: "recipes/lighthouse.ts" } } }),
   ].join("\n") + "\n";
   const n = runNode(["mcp"], { input, timeout: 60_000 });
   const t = runTiny(["mcp"], { input, timeout: 60_000 });
@@ -622,7 +608,7 @@ check("mcp stdio: initialize + tools/list + tideforge_check identical", () => {
   return sameText(n.stdout, t.stdout, "MCP responses");
 });
 
-// 14) error path
+// 15) error path
 check("error path: check missing.ts exits nonzero with same message", () => {
   const n = runNode(["check", "definitely_missing.ts"]);
   const t = runTiny(["check", "definitely_missing.ts"]);
@@ -669,11 +655,11 @@ if (gates) {
   const sizeOk = size <= 20 * 1024 * 1024;
   if (!sizeOk) gateFailures++;
   console.log(`${sizeOk ? "PASS" : "FAIL"} gate size: ${sizeMB.toFixed(2)} MB (limit 20 MB)`);
-  gate("check", checkMs, 1000);
-  gate("build", buildMs, 2000);
-  // view test renders the hero lantern (6 procedural PBR maps generated in interpreted QuickJS):
-  // ~4-5.5 s on a loaded Linux x64 laptop, so the limit is 8 s to leave headroom without masking regressions.
-  gate("view", viewMs, 8000);
+  gate("check", checkMs, 3000);
+  gate("build", buildMs, 4000);
+  // view test renders the showcase lighthouse (procedural PBR maps generated in interpreted QuickJS):
+  // ~7 s on a loaded Linux x64 laptop, so the limit is 12 s to leave headroom without masking regressions.
+  gate("view", viewMs, 12000);
 }
 
 if (!keep) fs.rmSync(work, { recursive: true, force: true });

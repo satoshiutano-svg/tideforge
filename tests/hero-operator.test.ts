@@ -1,5 +1,5 @@
-// Phase 5 gate: hero operator recipe — rigged + skinned posed hero with baked
-// helmet maps, LOD chain, collision proxies and idle/aim/walk clips.
+// Phase 5 gate: v4 pipeline fixture — rigged + skinned posed hero with baked
+// maps, LOD chain, collision proxies and idle/aim/walk clips.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -11,22 +11,22 @@ import {
 } from "../src/index.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const RECIPE = path.join(ROOT, "examples", "hero_operator.ts");
+const RECIPE = path.join(ROOT, "tests", "fixtures", "v4_pipeline.ts");
 
-test("hero_operator recipe compiles the full Phase 5 pipeline", async () => {
+test("v4_pipeline fixture compiles the full Phase 5 pipeline", async () => {
   const { spec } = await loadRecipe(RECIPE);
-  assert.equal(spec.name, "hero_operator");
+  assert.equal(spec.name, "v4_pipeline");
   assert.ok(spec.rig && spec.rig.bones.length === 18, "18-bone humanoid rig");
   assert.equal(spec.animations!.length, 3);
   assert.deepEqual(spec.animations!.map((a) => a.name), ["idle", "aim", "walk"]);
-  const bakedMat = spec.palette.helmet as { baked?: { size: number; albedo: unknown; normal: unknown; orm: unknown } };
-  assert.ok(bakedMat.baked && bakedMat.baked.size === 512, "helmet uses baked maps");
+  const bakedMat = spec.palette.baked as { baked?: { size: number; albedo: unknown; normal: unknown; orm: unknown } };
+  assert.ok(bakedMat.baked && bakedMat.baked.size === 256, "baked material uses 256 px maps");
   assert.ok(bakedMat.baked.albedo instanceof Uint8Array && bakedMat.baked.normal instanceof Uint8Array && bakedMat.baked.orm instanceof Uint8Array);
 
   const compiled = compileAsset(spec);
   const summary = rigSummary(compiled)!;
   assert.equal(summary.bones, 18);
-  assert.ok(summary.skinnedParts >= 60, `hero parts are skinned (${summary.skinnedParts})`);
+  assert.ok(summary.skinnedParts >= 5, `fixture parts are skinned (${summary.skinnedParts})`);
   assert.ok(summary.maxInfluences <= 4 && summary.weightSumErrors === 0);
   assert.equal(compiled.animations!.length, 3);
   for (const anim of compiled.animations!) {
@@ -35,16 +35,16 @@ test("hero_operator recipe compiles the full Phase 5 pipeline", async () => {
   }
 
   const partNames = compiled.parts.map((p) => p.name);
-  assert.ok(partNames.includes("helmet_shell"), "baked helmet shell present");
+  assert.ok(partNames.includes("baked_shell"), "baked shell present");
   assert.ok(partNames.includes("body_lod1") && partNames.includes("body_lod2"), "LOD parts exported");
-  assert.ok(partNames.includes("col_body") && partNames.includes("col_torso") && partNames.includes("col_head"), "collision proxies exported");
+  assert.ok(partNames.includes("col_body") && partNames.includes("col_shell") && partNames.includes("col_blob"), "collision proxies exported");
   const lodOrCol = partNames.filter((n) => /_lod\d+$/.test(n) || /^col_/.test(n));
-  assert.ok(lodOrCol.length >= 7);
+  assert.ok(lodOrCol.length >= 5);
 
   const tex = textureSummary(compiled);
   const baked = tex.images.filter((im) => im.kind === "baked");
   assert.equal(baked.length, 3, "albedo + normal + ORM baked PNGs");
-  assert.ok(baked.every((im) => im.size === 512 && im.bytes > 1000));
+  assert.ok(baked.every((im) => im.size === 256 && im.bytes > 1000));
 
   // Preview skips LOD + collision parts; GLB keeps them.
   const scene = prepareScene(compiled);
@@ -63,13 +63,13 @@ test("hero_operator recipe compiles the full Phase 5 pipeline", async () => {
   }
   const bakedImages = (doc.images ?? []).filter((im) => im.name?.startsWith("baked_"));
   assert.equal(bakedImages.length, 3);
-  assert.ok(bakedImages.every((im) => im.name!.startsWith("baked_helmet_")));
+  assert.ok(bakedImages.every((im) => im.name!.startsWith("baked_baked_")));
   // A skinned primitive uses JOINTS_0/WEIGHTS_0.
-  const skinned = doc.meshes!.find((m) => m.name === "helmet_shell")!;
+  const skinned = doc.meshes!.find((m) => m.name === "jacket")!;
   assert.ok("JOINTS_0" in skinned.primitives[0].attributes && "WEIGHTS_0" in skinned.primitives[0].attributes);
 
-  // Quick beauty render: skinned baked-helmet hero produces a lit silhouette.
-  const img = renderViewPrepared(scene, { width: 140, height: 140, ssaa: 1, mode: "beauty", view: { eye: [1.55, 1.18, 3.5], target: [0.0, 0.9, 0.02], fov: 32 } });
+  // Quick beauty render: skinned baked hero produces a lit silhouette.
+  const img = renderViewPrepared(scene, { width: 140, height: 140, ssaa: 1, mode: "beauty", view: { eye: [1.55, 1.18, 3.5], target: [0.0, 0.9, 0.02], fov: 34 } });
   let lit = 0;
   for (let i = 0; i < img.rgba.length; i += 4) if (img.rgba[i] + img.rgba[i + 1] + img.rgba[i + 2] > 120) lit++;
   assert.ok(lit > 800, `hero renders lit pixels (${lit})`);

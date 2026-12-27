@@ -234,8 +234,14 @@ test("embedded texture PNGs match texturePattern + encodePng (run npm run textur
   }
 });
 
-test("example recipes and sloop recipe load and pass checks", async () => {
-  for (const rel of ["recipes/sloop_hull.ts", "examples/lantern.ts", "examples/garden_bench.ts"]) {
+test("showcase recipes load and pass checks", async () => {
+  for (const rel of [
+    "recipes/m1_abrams.ts",
+    "recipes/grand_castle.ts",
+    "recipes/cafe_racer.ts",
+    "recipes/f22_raptor.ts",
+    "recipes/lighthouse.ts",
+  ]) {
     const file = path.join(ROOT, rel);
     const loaded = await loadRecipe(file);
     assert.ok(loaded.spec.name.length > 0);
@@ -245,12 +251,12 @@ test("example recipes and sloop recipe load and pass checks", async () => {
   }
 });
 
-test("hero lantern model stays detailed, budgeted and warning-free", async () => {
-  const res = await checkRecipe(path.join(ROOT, "examples/lantern.ts"));
+test("showcase lighthouse stays detailed, budgeted and warning-free", async () => {
+  const res = await checkRecipe(path.join(ROOT, "recipes/lighthouse.ts"));
   assert.equal(res.checksOk, true, JSON.stringify(res.checks));
   assert.equal(res.summary.errors, 0);
   assert.equal(res.summary.warnings, 0);
-  assert.ok(res.stats.parts >= 30, `expected >=30 parts, got ${res.stats.parts}`);
-  assert.ok(res.stats.triangles >= 15000, `expected >=15000 triangles, got ${res.stats.triangles}`);
-  assert.ok(res.stats.materials >= 5, `expected >=5 materials, got ${res.stats.materials}`);
+  assert.ok(res.stats.parts >= 40, `expected >=40 parts, got ${res.stats.parts}`);
+  assert.ok(res.stats.triangles >= 12000, `expected >=12000 triangles, got ${res.stats.triangles}`);
+  assert.ok(res.stats.materials >= 8, `expected >=8 materials, got ${res.stats.materials}`);
 });

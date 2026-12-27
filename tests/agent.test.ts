@@ -678,48 +678,48 @@ test("workflow audit script passes skill, template and fast-path budgets", () =>
 test("CLI quick: check + GLB + fast 1K views + inspect, json/quiet, failure and usage exits", () => {
   const dir = tempDir("quick");
   try {
-    const out = path.join(dir, "lantern");
-    const res = runCli(["quick", "examples/lantern.ts", "--out", out]);
+    const out = path.join(dir, "lighthouse");
+    const res = runCli(["quick", "recipes/lighthouse.ts", "--out", out]);
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split("\n");
     assert.equal(lines.length, 3, `expected 3 terse lines, got:\n${res.stdout}`);
-    assert.match(lines[0], /^ok lantern \d+t \d+v [\d.]+KB \d+p \d+m [\d.]+s → /);
-    assert.match(lines[1], /^out .*lantern\.glb \+ .*views\.png \(1024px fast\)$/);
+    assert.match(lines[0], /^ok lighthouse \d+t \d+v [\d.]+KB \d+p \d+m [\d.]+s → /);
+    assert.match(lines[1], /^out .*lighthouse\.glb \+ .*views\.png \(1024px fast\)$/);
     assert.match(lines[2], /^next: open .*views\.png and compare with the reference/);
-    assert.deepEqual(fs.readdirSync(out).sort(), ["lantern.glb", "manifest.json", "views.png"]);
+    assert.deepEqual(fs.readdirSync(out).sort(), ["lighthouse.glb", "manifest.json", "views.png"]);
     const png = fs.readFileSync(path.join(out, "views.png"));
     assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
     assert.equal(png.readUInt32BE(16), 1024);
     assert.equal(png.readUInt32BE(20), 1024);
 
-    const asJson = runCli(["quick", "examples/lantern.ts", "--out", path.join(dir, "json"), "--json"]);
+    const asJson = runCli(["quick", "recipes/lighthouse.ts", "--out", path.join(dir, "json"), "--json"]);
     assert.equal(asJson.status, 0, asJson.stderr);
     const payload = JSON.parse(asJson.stdout.trim());
     assert.equal(payload.ok, true);
-    assert.equal(payload.name, "lantern");
+    assert.equal(payload.name, "lighthouse");
     assert.equal(payload.inspectOk, true);
     assert.ok(payload.stats.triangles > 0);
     assert.equal(payload.files.views, path.join(dir, "json", "views.png"));
     assert.ok(fs.existsSync(payload.files.glb));
 
-    const quiet = runCli(["quick", "examples/lantern.ts", "--out", path.join(dir, "q"), "-q"]);
+    const quiet = runCli(["quick", "recipes/lighthouse.ts", "--out", path.join(dir, "q"), "-q"]);
     assert.equal(quiet.status, 0);
     assert.equal(quiet.stdout, "");
 
     const missing = runCli(["quick", "does_not_exist.ts"]);
     assert.equal(missing.status, 2);
-    const badAgainst = runCli(["quick", "examples/lantern.ts", "--against", "nope_dir"]);
+    const badAgainst = runCli(["quick", "recipes/lighthouse.ts", "--against", "nope_dir"]);
     assert.equal(badAgainst.status, 2);
 
     // Budget failure: FAIL line + gremlin + next hint naming the first fix, exit 1.
     const bad = fs
-      .readFileSync(path.join(ROOT, "examples", "lantern.ts"), "utf8")
+      .readFileSync(path.join(ROOT, "recipes", "lighthouse.ts"), "utf8")
       .replace(/budget:\s*{[^}]*}/, "budget: { triangles: 100, bytes: 400000, parts: 100 }");
-    const badFile = path.join(dir, "bad_lantern.ts");
+    const badFile = path.join(dir, "bad_lighthouse.ts");
     fs.writeFileSync(badFile, bad);
     const fail = runCli(["quick", badFile, "--out", path.join(dir, "bad")]);
     assert.equal(fail.status, 1, fail.stdout);
-    assert.match(fail.stdout, /^FAIL lantern /);
+    assert.match(fail.stdout, /^FAIL lighthouse /);
     assert.match(fail.stdout, /^err TF020 triangle-budget:.*\| fix: /m);
     assert.match(fail.stdout, /^next: fix TF020 triangle-budget/m);
     assert.ok(fs.existsSync(path.join(dir, "bad", "views.png")), "views still rendered on failure");
@@ -759,8 +759,8 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "tideforge_api", arguments: {} } },
       { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "tideforge_lessons", arguments: { action: "list" } } },
-      { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "tideforge_check", arguments: { recipe: "examples/lantern.ts" } } },
-      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "tideforge_view", arguments: { recipe: "examples/lantern.ts", azimuth: "-35,55", elevation: 19, size: 64, fast: true, out: viewOut } } },
+      { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "tideforge_check", arguments: { recipe: "recipes/lighthouse.ts" } } },
+      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "tideforge_view", arguments: { recipe: "recipes/lighthouse.ts", azimuth: "-35,55", elevation: 19, size: 64, fast: true, out: viewOut } } },
       { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "tideforge_new", arguments: { template: "lantern", name: "mcp_lantern", out: path.join(home, "mcp-recipes") } } },
     ];
     const input = messages.map((m) => JSON.stringify(m)).join("\n") + "\n";
@@ -770,7 +770,7 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
     assert.equal(lines.length, 7, "notification must not produce a response");
     assert.equal(lines[0].id, 1);
     assert.equal(lines[0].result.serverInfo.name, "tideforge");
-    assert.equal(lines[0].result.serverInfo.version, "0.4.0");
+    assert.equal(lines[0].result.serverInfo.version, "0.4.1");
     const toolNames = lines[1].result.tools.map((t: any) => t.name);
     assert.ok(toolNames.includes("tideforge_new"));
     assert.ok(toolNames.includes("tideforge_build"));
@@ -782,7 +782,7 @@ test("MCP server answers initialize, tools/list, api, lessons, check and view", 
     assert.equal(lessons.version, 0);
     const check = JSON.parse(lines[4].result.content[0].text);
     assert.equal(check.ok, true);
-    assert.equal(check.name, "lantern");
+    assert.equal(check.name, "lighthouse");
     const view = JSON.parse(lines[5].result.content[0].text);
     assert.equal(view.ok, true);
     assert.equal(view.width, 64);
@@ -829,7 +829,7 @@ test("MCP tideforge_skill lists 8 skills, returns one skill's markdown and rejec
 test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare", () => {
   const v = runCli(["--version"]);
   assert.equal(v.status, 0);
-  assert.match(v.stdout.trim(), /^tideforge 0\.4\.0$/);
+  assert.match(v.stdout.trim(), /^tideforge 0\.4\.1$/);
 
   const bad = runCli(["frobnicate"]);
   assert.equal(bad.status, 2);
@@ -840,18 +840,18 @@ test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare",
   const outA = tempDir("cliA");
   const outB = tempDir("cliB");
   try {
-    const build = runCli(["build", "examples/lantern.ts", "--out", outA, "--json"]);
+    const build = runCli(["build", "recipes/lighthouse.ts", "--out", outA, "--json"]);
     assert.equal(build.status, 0, build.stderr);
     const summary = JSON.parse(build.stdout.trim());
     assert.equal(summary.ok, true);
-    assert.equal(summary.name, "lantern");
+    assert.equal(summary.name, "lighthouse");
     assert.deepEqual(Object.keys(summary.files).sort(), ["glb", "manifest"]);
-    const glb = path.join(outA, "lantern.glb");
+    const glb = path.join(outA, "lighthouse.glb");
     assert.ok(fs.existsSync(glb));
 
-    const plain = runCli(["build", "examples/lantern.ts", "--out", outB]);
+    const plain = runCli(["build", "recipes/lighthouse.ts", "--out", outB]);
     assert.equal(plain.status, 0, plain.stderr);
-    assert.match(plain.stdout.trim().split("\n")[0], /^ok lantern \d+t \d+v [\d.]+KB [\d.]+s → /);
+    assert.match(plain.stdout.trim().split("\n")[0], /^ok lighthouse \d+t \d+v [\d.]+KB [\d.]+s → /);
 
     const inspect = runCli(["inspect", glb, "--json", "--ascii"]);
     assert.equal(inspect.status, 0, inspect.stderr);
@@ -876,7 +876,7 @@ test("CLI: version, usage errors, terse build, inspect --json/--ascii, compare",
 test("CLI renders multiple previews in parallel and lists them in manifest/report", () => {
   const out = tempDir("cli-previews");
   try {
-    const res = runCli(["build", "examples/lantern.ts", "--preview", "all", "--fast", "--report", "--out", out]);
+    const res = runCli(["build", "recipes/lighthouse.ts", "--preview", "all", "--fast", "--report", "--out", out]);
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /out .*: views\.png hero\.png sheet\.png diagnostics\.png report\.json/);
     for (const f of ["views.png", "hero.png", "sheet.png", "diagnostics.png"]) {
@@ -909,10 +909,10 @@ test("CLI renders multiple previews in parallel and lists them in manifest/repor
 test("bare --preview renders only the 2x2 views sheet (views.png)", () => {
   const out = tempDir("cli-views");
   try {
-    const res = runCli(["build", "examples/lantern.ts", "--preview", "--fast", "--views-size", "512", "--out", out]);
+    const res = runCli(["build", "recipes/lighthouse.ts", "--preview", "--fast", "--views-size", "512", "--out", out]);
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /out .*: views\.png\n/);
-    assert.deepEqual(fs.readdirSync(out).sort(), ["lantern.glb", "manifest.json", "views.png"]);
+    assert.deepEqual(fs.readdirSync(out).sort(), ["lighthouse.glb", "manifest.json", "views.png"]);
     const buf = fs.readFileSync(path.join(out, "views.png"));
     assert.equal(buf.readUInt32BE(16), 512);
     assert.equal(buf.readUInt32BE(20), 512);
@@ -929,12 +929,12 @@ test("bare --preview renders only the 2x2 views sheet (views.png)", () => {
 test("CLI view renders arbitrary angles, render modes and recipe camera presets", () => {
   const out = tempDir("cli-view");
   try {
-    const multi = runCli(["view", "examples/lantern.ts", "--azimuth", "-35,55", "--elevation", "19", "--size", "96", "--fast", "--out", out]);
+    const multi = runCli(["view", "recipes/lighthouse.ts", "--azimuth", "-35,55", "--elevation", "19", "--size", "96", "--fast", "--out", out]);
     assert.equal(multi.status, 0, multi.stderr);
     const lines = multi.stdout.trim().split("\n");
     assert.equal(lines.length, 2);
-    assert.match(lines[0], /^ok lantern view az -35 el 19 96x96 [\d.]+s → /);
-    assert.match(lines[1], /^ok lantern view az 55 el 19 96x96 [\d.]+s → /);
+    assert.match(lines[0], /^ok lighthouse view az -35 el 19 96x96 [\d.]+s → /);
+    assert.match(lines[1], /^ok lighthouse view az 55 el 19 96x96 [\d.]+s → /);
     for (const name of ["view_az-35_el19.png", "view_az55_el19.png"]) {
       const buf = fs.readFileSync(path.join(out, name));
       assert.deepEqual([...buf.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], `${name} is not a PNG`);
@@ -942,12 +942,12 @@ test("CLI view renders arbitrary angles, render modes and recipe camera presets"
       assert.equal(buf.readUInt32BE(20), 96);
     }
 
-    const wire = runCli(["view", "examples/lantern.ts", "--azimuth", "10", "--mode", "wireframe", "--size", "64", "--fast", "--out", out]);
+    const wire = runCli(["view", "recipes/lighthouse.ts", "--azimuth", "10", "--mode", "wireframe", "--size", "64", "--fast", "--out", out]);
     assert.equal(wire.status, 0, wire.stderr);
     assert.match(wire.stdout, /view az 10 el 19 64x64/);
     assert.ok(fs.existsSync(path.join(out, "view_az10_el19.png")));
 
-    const cam = runCli(["view", "examples/lantern.ts", "--camera", "closeup", "--size", "80", "--fast", "--json", "--out", out]);
+    const cam = runCli(["view", "recipes/lighthouse.ts", "--camera", "closeup", "--size", "80", "--fast", "--json", "--out", out]);
     assert.equal(cam.status, 0, cam.stderr);
     const verdict = JSON.parse(cam.stdout.trim());
     assert.equal(verdict.ok, true);
@@ -955,15 +955,15 @@ test("CLI view renders arbitrary angles, render modes and recipe camera presets"
     assert.equal(verdict.files[0].camera, "closeup");
     assert.ok(fs.existsSync(path.join(out, "view_closeup.png")));
 
-    const missing = runCli(["view", "examples/lantern.ts", "--camera", "nope", "--out", out]);
+    const missing = runCli(["view", "recipes/lighthouse.ts", "--camera", "nope", "--out", out]);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /unknown camera "nope".*hero, closeup, low/);
 
-    const conflict = runCli(["view", "examples/lantern.ts", "--camera", "hero", "--azimuth", "10", "--out", out]);
+    const conflict = runCli(["view", "recipes/lighthouse.ts", "--camera", "hero", "--azimuth", "10", "--out", out]);
     assert.equal(conflict.status, 2);
     assert.match(conflict.stderr, /either --camera or --azimuth/);
 
-    const badMode = runCli(["view", "examples/lantern.ts", "--mode", "glow", "--out", out]);
+    const badMode = runCli(["view", "recipes/lighthouse.ts", "--mode", "glow", "--out", out]);
     assert.equal(badMode.status, 2);
     assert.match(badMode.stderr, /--mode: unknown value "glow"/);
   } finally {

@@ -71,7 +71,7 @@ part("vase", lathe({ profile, segments: 20 }), "ceramic");
 
 ## Hero pipeline (characters, outfits, baked gear, rig + clips)
 
-Examples: `examples/hero_operator.ts`, `examples/gear_mannequin.ts`. Exact types: `docs/API.md`.
+Exact types: `docs/API.md`; `tests/fixtures/v4_pipeline.ts` is a compact working example.
 
 1. **Sculpt + pose** — `BASE = humanoidBase({ resolution: 48, pose })` → `{ landmarks, body, head, hands, feet, eyes, irises, pupils, brows, hair, beard? }`; gear sits on `lm.frames` (`torso`, `head`, `handR/L`, `footR/L`, `thighR/L`, `kneeR/L`). `pose`: `torso`, `head`, `handR/L: { wrist, pole }` (IK), `shoulder/elbow/wrist/hip/knee/ankle` + `R/L`, `root`. 40–60 blocking, 72–90 final (defaults: res 104, head 42, hand 28, foot 30).
 2. **Rig + clips** — `rig: humanoidRig(BASE.landmarks)` (18 bones, rest = your pose); `animations: [humanoidClip("idle"), humanoidClip("aim"), humanoidClip("walk")]` (2.4 / 1.8 / 1.0 s). Visible parts: `part(name, geom, mat, xf, { skin: true })` or `{ skin: ["head"] }`.

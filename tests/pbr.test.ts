@@ -249,13 +249,13 @@ test("CLI exposes --lighting and --exposure for views and validates ranges", () 
   const dir = tempDir("cli");
   try {
     const run = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
-    const badLight = run(["view", "examples/lantern.ts", "--size", "96", "--fast", "--lighting", "neon", "--out", dir]);
+    const badLight = run(["view", "recipes/lighthouse.ts", "--size", "96", "--fast", "--lighting", "neon", "--out", dir]);
     assert.notEqual(badLight.status, 0);
     assert.match(badLight.stderr, /unknown preset "neon"/);
-    const badExp = run(["view", "examples/lantern.ts", "--size", "96", "--fast", "--exposure", "0", "--out", dir]);
+    const badExp = run(["view", "recipes/lighthouse.ts", "--size", "96", "--fast", "--exposure", "0", "--out", dir]);
     assert.notEqual(badExp.status, 0);
     assert.match(badExp.stderr, /exposure must be/);
-    const good = run(["view", "examples/lantern.ts", "--size", "96", "--fast", "--lighting", "dramatic", "--exposure", "1.2", "--out", dir]);
+    const good = run(["view", "recipes/lighthouse.ts", "--size", "96", "--fast", "--lighting", "dramatic", "--exposure", "1.2", "--out", dir]);
     assert.equal(good.status, 0, good.stderr);
     const png = path.join(dir, "view_az-35_el19.png");
     assert.equal(fs.existsSync(png), true);

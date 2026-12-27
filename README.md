@@ -99,9 +99,9 @@ After I choose a reference, ask me these 5 questions in ONE short numbered list,
 If I reply "you decide" or "defaults", choose the defaults, state them in one line, and continue.
 
 PHASE 3 — BUILD WITH TIDEFORGE
-I uploaded the Tideforge binary to this chat (Linux x64, v0.4.0, ~3.7 MB; the file may be called `tideforge` or `tideforge-linux-x64`).
+I uploaded the Tideforge binary to this chat (Linux x64, v0.4.1, ~3.7 MB; the file may be called `tideforge` or `tideforge-linux-x64`).
 - Find it: `ls -la`, `ls /mnt/data`, `find / -maxdepth 4 -name "tideforge*" 2>/dev/null` — whichever works in your sandbox.
-- `chmod +x ./tideforge` then `./tideforge --version` → it must print `tideforge 0.4.0`.
+- `chmod +x ./tideforge` then `./tideforge --version` → it must print `tideforge 0.4.1`.
 - If it is missing or will not run, try: `curl -L -o tideforge https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64 && chmod +x tideforge`.
 - If neither works (no shell or no network): STOP, say so plainly, and output the complete .ts recipe plus the exact commands for me to run on my computer.
 
@@ -153,7 +153,8 @@ Grab a prebuilt binary from [Releases](https://github.com/satoshiutano-svg/tidef
 ```bash
 # Linux x64 example; use the matching asset for your OS
 curl -LO https://github.com/satoshiutano-svg/tideforge/releases/latest/download/tideforge-linux-x64
-chmod +x tideforge-linux-x64 && ./tideforge-linux-x64 quick examples/lantern.ts
+chmod +x tideforge-linux-x64
+./tideforge-linux-x64 quick recipes/lighthouse.ts  # run inside this repo
 ```
 
 Or clone and run from source with Node ≥ 22.18 (zero dependencies, no build step):
@@ -161,7 +162,7 @@ Or clone and run from source with Node ≥ 22.18 (zero dependencies, no build st
 ```bash
 git clone https://github.com/satoshiutano-svg/tideforge.git
 cd tideforge
-node src/cli.ts quick examples/lantern.ts       # check + GLB + 1K views.png + inspect
+node src/cli.ts quick recipes/lighthouse.ts     # check + GLB + 1K views.png + inspect
 node src/cli.ts new crate wooden_chest --quick   # scaffold + build in one command
 node src/cli.ts skill --install                 # 8 skills for Claude Code / Codex / OpenCode
 node src/cli.ts mcp                             # stdio MCP server (9 tools)

@@ -1102,19 +1102,19 @@ test("views sheet composes four labelled tiles and fixed cameras frame eye/targe
 });
 
 // ===== recipe =====
-test("proof recipe sloop_hull compiles deterministically and passes every check", async () => {
-  const recipePath = fileURLToPath(new URL("../recipes/sloop_hull.ts", import.meta.url));
+test("showcase lighthouse compiles deterministically and passes every check", async () => {
+  const recipePath = fileURLToPath(new URL("../recipes/lighthouse.ts", import.meta.url));
   const { spec } = await loadRecipe(recipePath);
 
   const first = compileAsset(spec);
   const second = compileAsset(spec);
-  assert.equal(first.name, "sloop_hull");
-  assert.ok(first.stats.parts >= 60, `expected a multi-part ship, got ${first.stats.parts} parts`);
-  assert.ok(first.stats.triangles >= 5000, `expected detailed geometry, got ${first.stats.triangles} triangles`);
+  assert.equal(first.name, "lighthouse");
+  assert.ok(first.stats.parts >= 40, `expected a multi-part landmark, got ${first.stats.parts} parts`);
+  assert.ok(first.stats.triangles >= 12000, `expected detailed geometry, got ${first.stats.triangles} triangles`);
   assert.ok(first.stats.materials >= 8, `expected a full palette, got ${first.stats.materials} materials`);
 
   const names = new Set(first.parts.map((p) => p.name));
-  for (const expected of ["hull_body", "deck_planking", "bowsprit", "mast", "anchor_stock", "wheel_rim"]) {
+  for (const expected of ["rock_caisson", "plinth", "tower_band_white_1", "tower_band_red_1"]) {
     assert.ok(names.has(expected), `recipe is missing expected part "${expected}"`);
   }
 

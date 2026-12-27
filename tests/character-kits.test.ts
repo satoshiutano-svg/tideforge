@@ -3,9 +3,6 @@
 // gear mannequin recipe (compile, checks, GLB validation, tiny render).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   compileAsset, buildGlb, validateGlbStructure, runChecks, prepareScene, renderViewPrepared,
   sphere, mergeGeometries, transformGeometry,
@@ -19,8 +16,130 @@ import {
 } from "../src/index.ts";
 import { evaluateRecipeSource } from "../src/build.ts";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const RECIPE = path.join(ROOT, "examples", "gear_mannequin.ts");
+const KIT_RECIPE = `
+import {
+  defineAsset, group, part, transformGeometry, materialPreset,
+  humanoidBase, bodyRegionMask, applyPoseFrame, garmentShell, zipper,
+  tacticalVest, tacticalBelt, helmet, backpack, rifle, kneePad, singleBoot,
+  type KitPiece, type PoseFrame, type SceneChild, type Transform, type Vec3, type HumanoidPose,
+} from "tideforge";
+
+const POSE: HumanoidPose = {
+  torso: [0.12, 0.18, 0],
+  head: [0.02, -0.12, 0.02],
+  hipL: [-0.34, 0, -0.08], kneeL: [0.38, 0, 0], ankleL: [-0.03, -0.15, 0],
+  hipR: [0.17, 0, 0.11], kneeR: [0.36, 0, 0], ankleR: [-0.26, 0.22, 0],
+  handR: { wrist: [0.17, 1.10, 0.10], pole: [0.55, -0.35, -0.45] },
+  handL: { wrist: [-0.11, 1.00, 0.30], pole: [-0.65, -0.35, -0.2] },
+};
+
+function matFor(hint: string | undefined): string {
+  switch (hint) {
+    case "skin": return "skin";
+    case "fabric": return "fabric";
+    case "metal": return "metal";
+    case "gunmetal": return "gunmetal";
+    case "steel": return "steel";
+    case "leather": return "glove";
+    case "rubber": return "rubber";
+    case "glass": return "glass";
+    case "dark": return "dark";
+    default: return "polymer";
+  }
+}
+const frameAt = (frame: PoseFrame, pos: Vec3): Transform => ({ pos: applyPoseFrame(frame, pos), quat: frame.quat });
+const kitParts = (prefix: string, pieces: KitPiece[], xf: Transform = {}): SceneChild[] =>
+  pieces.map((p) => part(prefix + "_" + p.name, p.geometry, matFor(p.material), xf));
+
+export default defineAsset({
+  name: "character_kit_probe",
+  title: "Character Kit Probe",
+  description: "Compact test-only mannequin: SDF body, garments, tactical kits, boots and rifle.",
+  units: "meters",
+  background: "#14171b",
+  palette: {
+    skin: materialPreset("skin", { color: "#a97e60", roughness: 0.62 }),
+    eyeWhite: { color: "#b3a99c", roughness: 0.28, metallic: 0 },
+    iris: { color: "#4a3520", roughness: 0.2, metallic: 0 },
+    pupil: { color: "#050505", roughness: 0.12, metallic: 0 },
+    hair: { color: "#241b15", roughness: 0.78, metallic: 0 },
+    jacket: materialPreset("ripstop", { color: "#4c5840", maps: { normalScale: 0.2 } }),
+    pants: materialPreset("camo"),
+    fabric: materialPreset("nylon", { color: "#65563d" }),
+    polymer: materialPreset("polymer", { color: "#1e2226", roughness: 0.5 }),
+    rubber: materialPreset("rubber"),
+    glove: materialPreset("leatherBlack", { color: "#3a332c" }),
+    gunmetal: materialPreset("gunmetal"),
+    steel: materialPreset("steel"),
+    metal: materialPreset("gunmetal", { color: "#6b7078" }),
+    glass: materialPreset("glass"),
+    dark: { color: "#050607", roughness: 0.92, metallic: 0 },
+  },
+  budget: { triangles: 320000, bytes: 14_000_000, parts: 200, maxDimension: 3, textureCount: 24, textureBytes: 2_500_000 },
+  views: {
+    hero: { eye: [1.55, 1.18, 3.5], target: [0.0, 0.9, 0.02], fov: 32 },
+  },
+  build: () => {
+    const base = humanoidBase({ resolution: 48, headResolution: 56, handResolution: 16, footResolution: 14, pose: POSE });
+    const lm = base.landmarks;
+    const fr = lm.frames;
+    const jacket = garmentShell(base.body, {
+      offset: 0.013, thickness: 0.006,
+      keep: bodyRegionMask(lm, { torsoHem: 0.10, sleeves: 0.88, excludeHead: 0.168 }),
+      folds: { amplitude: 0.0036, frequency: 17, axis: "y", seed: 5, noise: 0.22 },
+    });
+    const pants = garmentShell(base.body, {
+      offset: 0.016, thickness: 0.005,
+      keep: bodyRegionMask(lm, { torso: false, sleeves: false, legs: 0.92 }),
+      folds: { amplitude: 0.004, frequency: 23, axis: "y", seed: 11, noise: 0.2 },
+    });
+    const zip = transformGeometry(zipper(
+      [[0, 0.975, 0.148], [0, 1.06, 0.15], [0, 1.14, 0.146], [0, 1.24, 0.152], [0, 1.36, 0.162], [0, 1.46, 0.158], [0, 1.505, 0.12]],
+      { tapeWidth: 0.019, tapeThickness: 0.0022, toothSpacing: 0.006, up: [0, 0, 1] },
+    ), frameAt(fr.torso, [0, 0, 0]));
+    const gloves = garmentShell(base.hands, { offset: 0.0035, thickness: 0.002 });
+    const vestPieces = tacticalVest({
+      topY: 0.13, plateWidth: 0.30, plateLength: 0.335, frontZ: 0.150, backZ: 0.170,
+      magPouches: 3, molleRows: 4, waistRx: 0.180, waistRz: 0.142, strapLift: 0.022,
+    });
+    const beltPieces = tacticalBelt({ rx: 0.2, rz: 0.148, height: 0.055, thickness: 0.008 });
+    const helmetPieces = helmet({ radii: [0.112, 0.108, 0.135], resolution: 20, chinStrap: false });
+    const packPieces = backpack({ width: 0.29, height: 0.42, depth: 0.16, molleRows: 3 });
+    const padPieces = kneePad({ radii: [0.09, 0.105, 0.07], resolution: 18 });
+    const bootPieces = singleBoot({ shaftHeight: 0.245, resolution: 20 });
+    const riflePieces = rifle({ optic: "holo", suppressor: true, backupSights: true });
+    const beltY = 0.978 + (lm.pelvis[1] - 0.965);
+    return [
+      group("soldier", [
+        part("body", base.body, "skin"),
+        part("head", base.head, "skin"),
+        part("eyes", base.eyes, "eyeWhite"),
+        part("pupils", base.pupils, "pupil"),
+        part("hair", base.hair, "hair"),
+      ]),
+      group("outfit", [
+        part("jacket", jacket, "jacket"),
+        part("pants", pants, "pants"),
+        part("jacket_zipper", zip, "metal"),
+        part("glove_shell", gloves, "glove"),
+      ]),
+      group("vest", kitParts("vest", vestPieces, frameAt(fr.torso, [0, 1.34, 0.005]))),
+      group("belt", kitParts("belt", beltPieces, { pos: [0, beltY, 0] })),
+      group("helmet", kitParts("helmet", helmetPieces, frameAt(fr.head, [0, 1.705, 0.006]))),
+      group("backpack", kitParts("pack", packPieces, frameAt(fr.torso, [0, 1.28, -0.212]))),
+      group("knee_pads", [
+        ...kitParts("kneepad_r", padPieces, frameAt(fr.kneeR, [0, 0, 0.012])),
+        ...kitParts("kneepad_l", padPieces, frameAt(fr.kneeL, [0, 0, 0.012])),
+      ]),
+      group("boots", [
+        ...kitParts("boot_r", bootPieces, { pos: fr.footR.pos, quat: fr.footR.quat }),
+        ...kitParts("boot_l", bootPieces, { pos: fr.footL.pos, quat: fr.footL.quat }),
+      ]),
+      group("rifle", kitParts("rifle", riflePieces, { pos: [lm.wristR[0], lm.wristR[1] + 0.086, lm.wristR[2] + 0.012] })),
+    ];
+  },
+});
+`;
 
 function assertValidGeometry(g: Geometry, label: string): void {
   const vCount = g.positions.length / 3;
@@ -681,9 +800,8 @@ test("singleBoot builds one ankle-local boot, mirrored x and grounded", () => {
 // End-to-end recipe: full gear mannequin compiles, validates and renders
 // ---------------------------------------------------------------------------
 
-test("gear mannequin recipe compiles within budget, validates GLB and renders", () => {
-  const source = fs.readFileSync(RECIPE, "utf8");
-  const spec = evaluateRecipeSource(source, RECIPE);
+test("character kit mannequin compiles within budget, validates GLB and renders", () => {
+  const spec = evaluateRecipeSource(KIT_RECIPE, "character_kit_probe.ts");
   const asset = compileAsset(spec);
   assert.ok(asset.parts.length >= 55 && asset.parts.length <= 200, `parts ${asset.parts.length}`);
   assert.ok(asset.materials.length >= 8, `materials ${asset.materials.length}`);
